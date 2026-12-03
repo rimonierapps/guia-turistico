@@ -75,7 +75,7 @@ public class ServicoGuia extends Service implements LocationListener {
             return START_NOT_STICKY;
         }
         iniciarAvisoPermanente();
-        if (!Prefs.de(this).acompanharEmSegundoPlano()) {
+        if (!Prefs.de(this).acompanharEmSegundoPlano() || !Prefs.de(this).guiaLigado()) {
             atualizarAviso("Acompanhamento pausado. Toque para abrir o Guia Turístico.");
             return START_STICKY;
         }

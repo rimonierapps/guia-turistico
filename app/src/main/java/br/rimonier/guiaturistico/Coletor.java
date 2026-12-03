@@ -43,6 +43,11 @@ final class Coletor {
             case "historico": return "Ponto histórico";
             case "patrimonio": return "Patrimônio";
             case "parque": return "Parque";
+            case "museu": return "Museu";
+            case "teatro": return "Teatro";
+            case "estacao": return "Estação de trem / metrô";
+            case "quartel": return "Quartel";
+            case "faculdade": return "Universidade / faculdade";
             case "cidade": return "Cidade";
             case "wiki": return "Ponto de interesse";
             default: return "Ponto de interesse";
@@ -70,9 +75,13 @@ final class Coletor {
     static void coletar(Context ctx, Banco.Lugar l) {
         if (l == null) return;
         Banco bd = Banco.de(ctx);
+        Prefs prefs = Prefs.de(ctx);
+        boolean wikiOn = prefs.fonteLigada("Wikipédia");
+        boolean wdOn = prefs.fonteLigada("Wikidata");
+        boolean commonsOn = prefs.fonteLigada("Wikimedia Commons");
 
         // 1) Wikidata: foto, Commons, data de fundação, patrimônio
-        if (l.wikidata == null || l.wikidata.isEmpty()) {
+        if (wdOn && (l.wikidata == null || l.wikidata.isEmpty())) {
             String qid = Fontes.qidPorTitulo(tituloParaBusca(l));
             if (qid != null) {
                 bd.atualizarCampo(l.chave, "wikidata", qid);
@@ -86,7 +95,7 @@ final class Coletor {
             Map<String, Fontes.Wikic> w = Fontes.wikidataPorIds(ids);
             wi = w.get(l.wikidata);
             if (wi != null) {
-                if (l.commons == null || l.commons.isEmpty()) {
+                if (commonsOn && (l.commons == null || l.commons.isEmpty())) {
                     String c = wi.categoriaCommons;
                     if (c == null && wi.tituloPt != null) c = wi.tituloPt;
                     if (c != null) {
@@ -103,7 +112,7 @@ final class Coletor {
         }
 
         // 2) Foto principal
-        if (l.foto == null || l.foto.isEmpty()) {
+        if (commonsOn && (l.foto == null || l.foto.isEmpty())) {
             String foto = Fontes.fotoCommons(l.wikidata);
             if (foto != null) {
                 bd.atualizarCampo(l.chave, "foto", foto);
@@ -112,7 +121,7 @@ final class Coletor {
         }
 
         // 3) Conteúdo da Wikipédia (resumo + história)
-        boolean precisa = precisaColetar(l);
+        boolean precisa = precisaColetar(l) && wikiOn;
         if (precisa) {
             String titulo = tituloParaBusca(l);
             Fontes.Artigo art = Fontes.artigo(titulo);
@@ -150,7 +159,7 @@ final class Coletor {
         List<String> linhas = linhasDeFontes(l.fontes);
 
         // 5) Fotos antigas/específicas do Commons
-        if (l.fotos == null || l.fotos.isEmpty()) {
+        if (commonsOn && (l.fotos == null || l.fotos.isEmpty())) {
             String cat = l.commons != null && !l.commons.isEmpty() ? l.commons : l.titulo;
             List<String> fs = Fontes.fotosCommons(cat, 8);
             if (!fs.isEmpty()) {
@@ -188,7 +197,7 @@ final class Coletor {
         }
 
         // 8) IBGE, para cidades
-        if ("cidade".equals(l.kind) && (l.ibge == null || l.ibge.isEmpty())) {
+        if ("cidade".equals(l.kind) && prefs.fonteLigada("IBGE") && (l.ibge == null || l.ibge.isEmpty())) {
             String ib = Fontes.ibgeMunicipio(l.titulo, null);
             if (ib != null) {
                 bd.atualizarCampo(l.chave, "ibge", ib);
@@ -199,18 +208,20 @@ final class Coletor {
         // 9) Fontes guardadas para a tela
         StringBuilder fontes = new StringBuilder();
         String tt = tituloParaBusca(l);
-        if (tt != null && !tt.isEmpty()) {
+        if (wikiOn && tt != null && !tt.isEmpty()) {
             fontes.append("Wikipédia: https://pt.wikipedia.org/wiki/")
                     .append(Fontes.urlEncode(tt.replace(' ', '_'))).append("|");
         }
-        if (l.wikidata != null && l.wikidata.startsWith("Q")) {
+        if (wdOn && l.wikidata != null && l.wikidata.startsWith("Q")) {
             fontes.append("Wikidata: https://www.wikidata.org/wiki/").append(l.wikidata).append("|");
         }
-        fontes.append("OpenStreetMap: https://www.openstreetmap.org/?mlat=").append(l.lat)
-                .append("&mlon=").append(l.lon).append("#map=16/").append(l.lat).append("/").append(l.lon);
-        if (l.commons != null && !l.commons.isEmpty()) {
-            fontes.append("|Wikimedia Commons: https://commons.wikimedia.org/wiki/Category:")
-                    .append(Fontes.urlEncode(l.commons.replace("Category:", "").replace(' ', '_')));
+        if (prefs.fonteLigada("OpenStreetMap")) fontes.append("OpenStreetMap: https://www.openstreetmap.org/?mlat=").append(l.lat)
+                .append("&mlon=").append(l.lon).append("#map=16/").append(l.lat).append("/").append(l.lon)
+                .append("|");
+        if (commonsOn && l.commons != null && !l.commons.isEmpty()) {
+            fontes.append("Wikimedia Commons: https://commons.wikimedia.org/wiki/Category:")
+                    .append(Fontes.urlEncode(l.commons.replace("Category:", "").replace(' ', '_')))
+                    .append("|");
         }
         bd.atualizarCampo(l.chave, "fontes", fontes.toString());
     }
@@ -230,31 +241,35 @@ final class Coletor {
         if (wi != null && wi.dataFundacao > 0 && !"bairro".equals(l.kind) && !"cidade".equals(l.kind)) {
             boolean via = "via".equals(l.kind);
             String quando = dataLegivel(wi.dataFundacao);
-            fora.add((via ? "Inaugurada em " + quando + "." : "Fundado em " + quando + ".")
-                    + (wi.descricaoPt != null ? " É " + wi.descricaoPt + "." : ""));
+            Fontes.Fato f = new Fontes.Fato();
+            f.forca = 5;
+            f.fonte = "Wikidata";
+            f.frase = (via ? "Inaugurada em " + quando + "." : "Fundado em " + quando + ".")
+                    + (wi.descricaoPt != null ? " É " + wi.descricaoPt + "." : "");
+            fora.add(f.linha());
         }
 
         if (l.historia != null && !l.historia.isEmpty()) {
-            List<Fontes.Fato> fs = Fontes.extrairFatos(l.historia, "Wikipédia", 6);
+            List<Fontes.Fato> fs = Fontes.extrairFatos(l.historia, "Wikipédia", 14);
             for (Fontes.Fato f : fs) {
-                String fr = f.frase;
-                if (wi != null && wi.dataFundacao > 0 && fr.contains(String.valueOf(wi.dataFundacao))) {
+                if (wi != null && wi.dataFundacao > 0 && f.frase.contains(String.valueOf(wi.dataFundacao))) {
                     continue;
                 }
-                fora.add(fr);
-                if (fora.size() >= 8) break;
+                f.fonte = "Wikipédia";
+                fora.add(f.linha());
             }
         }
 
-        // Eventos ligados ao lugar (Wikidata P793/P921 → artigo do evento)
+        // Eventos ligados ao lugar (Wikidata P793/P921: evento historicamente associado)
         if (wi != null && wi.ligadoA != null) {
-            List<String> eventos = Fontes.eventosLigados(wi.qid);
-            for (String ev : eventos) {
+            for (String ev : Fontes.eventosLigados(wi.qid)) {
                 String frase = Fontes.fraseDoEvento(ev);
-                if (frase != null && !fora.contains(frase)) {
-                    fora.add(frase + " — " + ev + ".");
-                }
-                if (fora.size() >= 10) break;
+                if (frase == null) continue;
+                Fontes.Fato f = new Fontes.Fato();
+                f.forca = 6;
+                f.fonte = "Wikidata";
+                f.frase = frase + " — " + ev + ".";
+                fora.add(f.linha());
             }
         }
         return String.join("\n", fora);
@@ -276,7 +291,8 @@ final class Coletor {
         if (l == null) return null;
         if (l.fatos != null && !l.fatos.isEmpty()) {
             for (String f : l.fatos.split("\n")) {
-                if (f.trim().length() > 30) return f.trim();
+                Fontes.Fato fa = Fontes.Fato.deLinha(f);
+                if (fa != null && fa.frase.length() > 30) return fa.frase;
             }
         }
         return null;

@@ -55,8 +55,8 @@ final class Varredura {
             int raio = p.raio();
 
             Map<String, Fontes.Disp> externos = Fontes.buscarLugarConteiner(lat, lon);
-            Fontes.Disp bairro = externos.get("bairro");
-            Fontes.Disp cidade = externos.get("cidade");
+            Fontes.Disp bairro = p.fonteLigada("OpenStreetMap") ? externos.get("bairro") : null;
+            Fontes.Disp cidade = p.fonteLigada("OpenStreetMap") ? externos.get("cidade") : null;
 
             // A região é o bairro (ou a cidade). O histórico decide o foco.
             String regiaoChave;
@@ -77,10 +77,12 @@ final class Varredura {
 
             // O que trazer, conforme o foco
             List<Fontes.Disp> descobertos = new ArrayList<>();
-            descobertos.addAll(Fontes.buscarOverpass(lat, lon));
+            if (p.fonteLigada("OpenStreetMap")) descobertos.addAll(Fontes.buscarOverpass(lat, lon));
             if (primeiraVez) {
-                // Chegou agora: panorama do bairro primeiro
-                descobertos.addAll(Fontes.buscarWikipedia(lat, lon, raio));
+                // Chegou agora: panorama do bairro e da cidade primeiro
+                if (p.fonteLigada("Wikipédia") || p.fonteLigada("Wikidata")) {
+                    descobertos.addAll(Fontes.buscarWikipedia(lat, lon, raio));
+                }
                 if (bairro != null) descobertos.add(bairro);
                 if (cidade != null) descobertos.add(cidade);
             } else {

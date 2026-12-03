@@ -203,14 +203,24 @@ public class MainActivity extends Activity {
 
         raiz.addView(campoTopo());
 
-        // Versão na cara: o usuário sempre sabe qual está usando
-        TextView tituloApp = new TextView(this);
-        tituloApp.setText("Guia Turístico " + Prefs.versao(this));
-        tituloApp.setTextSize(24f);
-        tituloApp.setTextColor(getColor(R.color.textoClaro));
-        tituloApp.setTypeface(null, android.graphics.Typeface.BOLD);
-        tituloApp.setPadding(0, (int) (6 * getResources().getDisplayMetrics().density), 0, 0);
-        raiz.addView(tituloApp);
+        // Nome do app em uma linha só (menor) e a versão menor ainda ao lado
+        LinearLayout linhaNome = new LinearLayout(this);
+        linhaNome.setOrientation(LinearLayout.HORIZONTAL);
+        linhaNome.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        linhaNome.setPadding(0, (int) (6 * getResources().getDisplayMetrics().density), 0, 0);
+        TextView nomeApp = new TextView(this);
+        nomeApp.setText("Guia Turístico");
+        nomeApp.setTextSize(19f);
+        nomeApp.setTextColor(getColor(R.color.dourado));
+        nomeApp.setTypeface(null, android.graphics.Typeface.BOLD);
+        nomeApp.setAllCaps(false);
+        linhaNome.addView(nomeApp);
+        TextView versaoApp = new TextView(this);
+        versaoApp.setText("  " + Prefs.versao(this));
+        versaoApp.setTextSize(11f);
+        versaoApp.setTextColor(getColor(R.color.textoSuave));
+        linhaNome.addView(versaoApp);
+        raiz.addView(linhaNome);
 
         Banco bd = Banco.de(this);
         long agora = System.currentTimeMillis();
@@ -444,6 +454,7 @@ public class MainActivity extends Activity {
         atalhos.setOrientation(LinearLayout.HORIZONTAL);
         atalhos.setPadding(0, 0, 0, pad);
 
+        atalhos.addView(botaoLigaDesliga());
         atalhos.addView(icone("📍", "Por perto", () -> {
             telaMapa = false;
             montar();
@@ -465,19 +476,58 @@ public class MainActivity extends Activity {
         return bloco;
     }
 
+    /** A primeira opção do topo: liga e desliga o GPS e todo o consumo do app. */
+    private View botaoLigaDesliga() {
+        final boolean ligado = prefs.guiaLigado() && ServicoGuia.estaRodando();
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(android.view.Gravity.CENTER);
+        item.setPadding((int) (10 * getResources().getDisplayMetrics().density), 4, 8, 4);
+        TextView e = new TextView(this);
+        e.setText(ligado ? "⏸" : "▶");
+        e.setTextSize(22f);
+        e.setTextColor(ligado ? getColor(R.color.vermelho) : getColor(R.color.verdeOk));
+        e.setGravity(android.view.Gravity.CENTER);
+        TextView n = new TextView(this);
+        n.setText(ligado ? "Desligar" : "Ligar");
+        n.setTextSize(11f);
+        n.setTextColor(ligado ? getColor(R.color.textoClaro) : getColor(R.color.verdeOk));
+        n.setGravity(android.view.Gravity.CENTER);
+        item.addView(e);
+        item.addView(n);
+        item.setClickable(true);
+        item.setBackgroundResource(android.R.drawable.list_selector_background);
+        item.setOnClickListener(v -> {
+            if (prefs.guiaLigado() && ServicoGuia.estaRodando()) {
+                prefs.setGuiaLigado(false);
+                prefs.setSegundoPlano(false);
+                ServicoGuia.parar(this);
+                Toast.makeText(this, "Guia desligado: GPS parado e sem consumo em segundo plano.",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                prefs.setGuiaLigado(true);
+                prefs.setSegundoPlano(true);
+                ServicoGuia.iniciar(this);
+                Toast.makeText(this, "Guia ligado.", Toast.LENGTH_SHORT).show();
+            }
+            montar();
+        });
+        return item;
+    }
+
     /** Atalho em ícone, com o nome pequeno embaixo. */
     private View icone(String emoji, String nome, Runnable aoTocar) {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(android.view.Gravity.CENTER);
-        item.setPadding((int) (6 * getResources().getDisplayMetrics().density), 4, 4, 4);
+        item.setPadding((int) (8 * getResources().getDisplayMetrics().density), 6, 8, 6);
         TextView e = new TextView(this);
         e.setText(emoji);
-        e.setTextSize(20f);
+        e.setTextSize(23f);
         e.setGravity(android.view.Gravity.CENTER);
         TextView n = new TextView(this);
         n.setText(nome);
-        n.setTextSize(10f);
+        n.setTextSize(11f);
         n.setTextColor(getColor(R.color.textoSuave));
         n.setGravity(android.view.Gravity.CENTER);
         item.addView(e);
@@ -516,14 +566,41 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Check list: escolhe quais fontes o app usa. */
     private void mostrarFontesInfo() {
+        final String[] nomes = Prefs.FONTES;
+        boolean[] marcadas = new boolean[nomes.length];
+        for (int i = 0; i < nomes.length; i++) marcadas[i] = prefs.fonteLigada(nomes[i]);
         new AlertDialog.Builder(this)
-                .setTitle("Fontes")
-                .setMessage("Wikipédia (história e resumo)\nWikidata (datas, fotos, pessoas e eventos)\n"
-                        + "OpenStreetMap (ruas, bairros e limites)\nWikimedia Commons (fotos)\n"
-                        + "IBGE (municípios)\n\nDepois: IPHAN, CONDEPHAAT, Swarm e Foursquare.")
-                .setPositiveButton("OK", null)
+                .setTitle("Fontes em uso")
+                .setMultiChoiceItems(nomes, marcadas, (d, w, checado) -> {
+                    prefs.setFonteLigada(nomes[w], checado);
+                    if (!prefs.semFonteNenhuma()) {
+                        limparCoisasFonte(nomes[w]);
+                    }
+                })
+                .setPositiveButton("Pronto", (d, w) -> {
+                    Toast.makeText(this, "Vale para as próximas preparações.", Toast.LENGTH_SHORT).show();
+                    montar();
+                })
+                .setNegativeButton("Cancelar", null)
                 .show();
+    }
+
+    /** Ao desligar uma fonte, tira da tela o que veio dela. */
+    private void limparCoisasFonte(String fonte) {
+        Banco bd = Banco.de(this);
+        if ("Wikipédia".equals(fonte)) {
+            bd.limparCampo("historia");
+            bd.limparCampo("resumo");
+        } else if ("Wikidata".equals(fonte)) {
+            bd.limparCampo("fatos");
+        } else if ("Wikimedia Commons".equals(fonte)) {
+            bd.limparCampo("foto");
+            bd.limparCampo("fotos");
+        } else if ("IBGE".equals(fonte)) {
+            bd.limparCampo("ibge");
+        }
     }
 
     /** Nome do lugar que está sendo mostrado: rua atual, senão bairro/cidade. */

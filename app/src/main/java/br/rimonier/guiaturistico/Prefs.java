@@ -160,6 +160,35 @@ public final class Prefs {
         ed.apply();
     }
 
+    // ---- Fontes escolhidas (check list) ----
+    /** Lista fixa com o nome de cada fonte. */
+    public static final String[] FONTES = {
+            "Wikipédia", "Wikidata", "OpenStreetMap", "Wikimedia Commons", "IBGE", "IA (DeepSeek)"
+    };
+
+    public boolean fonteLigada(String nome) {
+        return sp.getBoolean("fonte:" + nome, true);
+    }
+
+    public void setFonteLigada(String nome, boolean ligada) {
+        sp.edit().putBoolean("fonte:" + nome, ligada).apply();
+    }
+
+    public boolean semFonteNenhuma() {
+        for (String f : FONTES) if (!"IA (DeepSeek)".equals(f) && fonteLigada(f)) return false;
+        return true;
+    }
+
+    // ---- Chave liga/desliga do acompanhamento ----
+    /** Se o guia está ligado (GPS e preparação). */
+    public boolean guiaLigado() {
+        return sp.getBoolean("guia_ligado", true);
+    }
+
+    public void setGuiaLigado(boolean ligado) {
+        sp.edit().putBoolean("guia_ligado", ligado).apply();
+    }
+
     // ---- Raio e tolerância ----
     /** Raio principal (m). Perto disso, avisa. */
     public int raio() {

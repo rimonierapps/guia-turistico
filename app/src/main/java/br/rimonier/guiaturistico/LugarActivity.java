@@ -35,6 +35,7 @@ import org.osmdroid.views.overlay.Marker;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A tela cheia do lugar.
@@ -227,6 +228,74 @@ public class LugarActivity extends Activity {
         selo.setPadding((int) dp(8), 0, 0, 0);
         topo.addView(selo);
         return topo;
+    }
+
+    /**
+     * Toque no mapa: vale para qualquer lugar, inclusive cidade distante.
+     * Procura o ponto de interesse mais próximo dali e abre os fatos dele; se
+     * não houver, cria o lugar naquela coordenada e busca a história.
+     */
+    private void pesquisarLocal(final double lat, final double lon) {
+        Toast.makeText(this, "Procurando o que há neste ponto…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Banco bd = Banco.de(this);
+            Banco.Lugar escolhido = null;
+            String chave = null;
+
+            List<Banco.Lugar> perto = bd.proximos(lat, lon, 600, 10);
+            for (Banco.Lugar l : perto) {
+                if (!Coletor.temSubstancia(l)) continue;
+                escolhido = l;
+                break;
+            }
+
+            if (escolhido == null) {
+                // Não está no banco: procura na Wikipédia e no mapa daquele ponto
+                List<Fontes.Disp> wiki = Fontes.buscarWikipedia(lat, lon, 800);
+                Fontes.Disp melhor = null;
+                for (Fontes.Disp d : wiki) {
+                    if (melhor == null || d.forca > melhor.forca) melhor = d;
+                }
+                if (melhor != null) {
+                    Banco.Lugar l = new Banco.Lugar();
+                    l.chave = melhor.chave;
+                    l.kind = melhor.kind;
+                    l.titulo = melhor.name;
+                    l.lat = melhor.lat;
+                    l.lon = melhor.lon;
+                    l.metros = melhor.distancia;
+                    l.forca = melhor.forca;
+                    bd.salvarBase(l);
+                    escolhido = bd.porChave(melhor.chave);
+                }
+            }
+
+            if (escolhido == null) {
+                // Cidade, bairro ou qualquer endereço naquele ponto
+                Map<String, Fontes.Disp> ex = Fontes.buscarLugarConteiner(lat, lon);
+                Fontes.Disp d = ex.get("bairro") != null ? ex.get("bairro") : ex.get("cidade");
+                String titulo = d != null ? d.name
+                        : String.format(java.util.Locale.US, "%.4f, %.4f", lat, lon);
+                Banco.Lugar l = new Banco.Lugar();
+                l.chave = "mapa:" + Math.round(lat * 10000) + ":" + Math.round(lon * 10000);
+                l.kind = d != null ? d.kind : "atracao";
+                l.titulo = titulo;
+                l.lat = lat;
+                l.lon = lon;
+                l.forca = 5.0;
+                bd.salvarBase(l);
+                escolhido = bd.porChave(l.chave);
+            }
+
+            final Banco.Lugar fim = escolhido;
+            h.post(() -> {
+                if (fim == null) {
+                    Toast.makeText(this, "Não encontrei informação neste ponto.", Toast.LENGTH_SHORT).show();
+                } else {
+                    carregar(fim.chave);
+                }
+            });
+        }, "mapa-toque").start();
     }
 
     /** Pesquisa pelo nome digitado no topo e troca a tela para o resultado. */
@@ -473,6 +542,54 @@ public class LugarActivity extends Activity {
         }
     }
 
+    /** Um card de fato: frase em destaque, ano e fonte embaixo. */
+    private View cardFato(Fontes.Fato f, boolean destaque) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) dp(12);
+        card.setPadding(pad, pad, pad, pad);
+        card.setBackgroundColor(destaque ? getColor(R.color.fundoCartao) : getColor(R.color.fundoEscuro2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, (int) dp(8));
+        card.setLayoutParams(lp);
+
+        TextView frase = texto(f.frase, 16f, getColor(R.color.textoClaro));
+        frase.setLineSpacing(dp(3), 1f);
+        card.addView(frase);
+
+        LinearLayout rodape = new LinearLayout(this);
+        rodape.setOrientation(LinearLayout.HORIZONTAL);
+        rodape.setPadding(0, (int) dp(8), 0, 0);
+        if (f.ano > 0) {
+            TextView ano = texto(String.valueOf(f.ano), 12f, getColor(R.color.dourado));
+            ano.setTypeface(null, Typeface.BOLD);
+            rodape.addView(ano);
+        }
+        TextView fonte = texto(f.fonte == null || f.fonte.isEmpty() ? "" : "  ·  " + f.fonte,
+                11f, getColor(R.color.textoSuave));
+        rodape.addView(fonte);
+        if (destaque) {
+            TextView novo = texto("  ·  NOVO", 11f, getColor(R.color.dourado));
+            novo.setTypeface(null, Typeface.BOLD);
+            rodape.addView(novo);
+        }
+        card.addView(rodape);
+        return card;
+    }
+
+    /** Fatos do banco em ordem sorteada — o primeiro é sempre fatos diferentes. */
+    private List<Fontes.Fato> fatosSorteados(Banco.Lugar l) {
+        List<Fontes.Fato> lista = new ArrayList<>();
+        if (l.fatos == null || l.fatos.isEmpty()) return lista;
+        for (String linha : l.fatos.split("\n")) {
+            Fontes.Fato f = Fontes.Fato.deLinha(linha);
+            if (f != null && f.frase != null && !f.frase.trim().isEmpty()) lista.add(f);
+        }
+        java.util.Collections.shuffle(lista, new java.util.Random(System.nanoTime()));
+        return lista;
+    }
+
     /** Tela: campo no topo + conteúdo. */
     private void desenhar() {
         if (lugar == null) return;
@@ -536,28 +653,42 @@ public class LugarActivity extends Activity {
             mapa.getOverlays().add(m);
             ll.addView(mapa, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(160)));
-            mapa.setOnClickListener(v -> {
-                Intent i = new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("geo:" + lugar.lat + "," + lugar.lon));
-                try {
-                    startActivity(i);
-                } catch (Exception ignored) {
-                }
-            });
+            // Tocar em qualquer ponto do mapa pesquisa esse lugar: abre os fatos do
+            // ponto de interesse mais próximo dali, ou cria o lugar na hora.
+            mapa.getOverlays().add(new org.osmdroid.views.overlay.MapEventsOverlay(
+                    new org.osmdroid.events.MapEventsReceiver() {
+                        @Override
+                        public boolean singleTapConfirmedHelper(org.osmdroid.util.GeoPoint p) {
+                            pesquisarLocal(p.getLatitude(), p.getLongitude());
+                            return true;
+                        }
+
+                        @Override
+                        public boolean longPressHelper(org.osmdroid.util.GeoPoint p) {
+                            pesquisarLocal(p.getLatitude(), p.getLongitude());
+                            return true;
+                        }
+                    }));
         }
 
-        // FATOS: o que interessa de verdade — ano, data, nome, número
-        if (lugar.fatos != null && !lugar.fatos.isEmpty()) {
-            TextView rot = texto("Fatos", 12f, getColor(R.color.dourado));
+        // FATOS em cards, em ordem sorteada: cada visita começa por um card
+        // diferente (nunca os mesmos fatos sempre no topo).
+        List<Fontes.Fato> fatos = fatosSorteados(lugar);
+        if (!fatos.isEmpty()) {
+            TextView rot = texto("Fatos · " + fatos.size(), 12f, getColor(R.color.dourado));
             rot.setTypeface(null, Typeface.BOLD);
             rot.setAllCaps(true);
             rot.setPadding(0, (int) dp(18), 0, (int) dp(6));
             ll.addView(rot);
-            for (String f : lugar.fatos.split("\n")) {
-                if (f.trim().isEmpty()) continue;
-                TextView linha = texto("• " + f.trim(), 16f, getColor(R.color.textoClaro));
-                linha.setPadding(0, (int) dp(5), 0, (int) dp(5));
-                ll.addView(linha);
+            int max = Math.min(6, fatos.size());
+            for (int i = 0; i < max; i++) {
+                ll.addView(cardFato(fatos.get(i), i == 0));
+            }
+            if (fatos.size() > max) {
+                TextView mais = texto("Mais " + (fatos.size() - max) + " fatos guardados", 13f,
+                        getColor(R.color.textoSuave));
+                mais.setPadding(0, (int) dp(4), 0, 0);
+                ll.addView(mais);
             }
         }
 

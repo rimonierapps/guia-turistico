@@ -183,6 +183,12 @@ final class Banco extends SQLiteOpenHelper {
         }
     }
 
+    /** Limpa um campo de todos os lugares (quando a fonte é desligada). */
+    void limparCampo(String campo) {
+        String col = campo;
+        getWritableDatabase().execSQL("UPDATE lugar SET " + col + "=NULL");
+    }
+
     void atualizarCampo(String chave, String campo, String valor) {
         ContentValues v = new ContentValues();
         v.put(campo, valor);

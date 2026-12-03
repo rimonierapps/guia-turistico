@@ -117,7 +117,13 @@ public final class Fontes {
                     + "way(around:500," + lat + "," + lon + ")[\"heritage\"];"
                     + "relation(around:500," + lat + "," + lon + ")[\"heritage\"];"
                     + "way(around:500," + lat + "," + lon + ")[\"amenity\"=\"theatre\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"amenity\"=\"university\"];"
+                    + "way(around:500," + lat + "," + lon + ")[\"amenity\"~\"^(museum|university|college|school)\"][\"name\"];"
+                    + "node(around:500," + lat + "," + lon + ")[\"amenity\"~\"^(museum|university|college)\"][\"name\"];"
+                    + "way(around:500," + lat + "," + lon + ")[\"railway\"];"
+                    + "node(around:500," + lat + "," + lon + ")[\"railway\"~\"^(station|halt)\"][\"name\"];"
+                    + "node(around:500," + lat + "," + lon + ")[\"military\"][\"name\"];"
+                    + "way(around:500," + lat + "," + lon + ")[\"military\"][\"name\"];"
+                    + "way(around:500," + lat + "," + lon + ")[\"building\"=\"yes\"][\"name\"][\"wikidata\"];"
                     + "way(around:500," + lat + "," + lon + ")[\"amenity\"=\"place_of_worship\"][\"heritage\"];"
                     + ");out tags center;";
             JSONObject o = overpass(q);
@@ -192,10 +198,27 @@ public final class Fontes {
                     kind = "patrimonio";
                     chavePrefixo = "osm";
                 } else if ("theatre".equals(t.optString("amenity", ""))) {
-                    kind = "atracao";
+                    kind = "teatro";
                     chavePrefixo = "osm";
-                } else if ("university".equals(t.optString("amenity", ""))) {
-                    kind = "patrimonio";
+                } else if ("museum".equals(t.optString("amenity", ""))) {
+                    kind = "museu";
+                    chavePrefixo = "osm";
+                } else if ("university".equals(t.optString("amenity", ""))
+                        || "college".equals(t.optString("amenity", ""))
+                        || "school".equals(t.optString("amenity", ""))) {
+                    kind = "faculdade";
+                    chavePrefixo = "osm";
+                } else if (t.has("railway")) {
+                    String r = t.optString("railway", "");
+                    if (!"station".equals(r) && !"halt".equals(r)) continue;
+                    kind = "estacao";
+                    chavePrefixo = "osm";
+                } else if (t.has("military")) {
+                    kind = "quartel";
+                    chavePrefixo = "osm";
+                } else if (t.has("building") && t.has("name") && t.has("wikidata")) {
+                    // prédio com verbete próprio: quase sempre tem história
+                    kind = "historico";
                     chavePrefixo = "osm";
                 } else {
                     continue;
@@ -290,6 +313,11 @@ public final class Fontes {
             case "patrimonio": f = 3.0; break;
             case "parque": f = 2.0; break;
             case "atracao": f = 2.4; break;
+            case "museu": f = 2.8; break;
+            case "teatro": f = 2.3; break;
+            case "estacao": f = 2.6; break;
+            case "quartel": f = 2.7; break;
+            case "faculdade": f = 2.5; break;
             default: f = 1.0;
         }
         if (kind.equals("bairro")) {
@@ -784,6 +812,26 @@ public final class Fontes {
         int forca;
         String frase;
         String fonte;
+
+        /** Formato guardado no banco: FORCA|FONTE|FRASE (uma linha por fato). */
+        String linha() {
+            return forca + "|" + (fonte == null ? "" : fonte.replace("|", "/")) + "|" + frase;
+        }
+
+        static Fato deLinha(String linha) {
+            if (linha == null) return null;
+            String[] p = linha.split("\\|", 3);
+            if (p.length < 3) return null;
+            Fato f = new Fato();
+            try {
+                f.forca = Integer.parseInt(p[0]);
+            } catch (Exception e) {
+                f.forca = 3;
+            }
+            f.fonte = p[1];
+            f.frase = p[2];
+            return f;
+        }
     }
 
     private static final java.util.regex.Pattern ANO =
