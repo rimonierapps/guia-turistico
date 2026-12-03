@@ -219,6 +219,13 @@ public class LugarActivity extends Activity {
         ir.setText("Ir");
         ir.setOnClickListener(v -> pesquisarNome(campo.getText().toString()));
         topo.addView(ir);
+
+        TextView selo = new TextView(this);
+        selo.setText(Prefs.versao(this));
+        selo.setTextSize(12f);
+        selo.setTextColor(getColor(R.color.dourado));
+        selo.setPadding((int) dp(8), 0, 0, 0);
+        topo.addView(selo);
         return topo;
     }
 

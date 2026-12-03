@@ -19,6 +19,26 @@ public final class Prefs {
     private final SharedPreferences sp;
     private static Context appCtx;
 
+    /** Versão instalada (ex.: "v2"), lida do aplicativo na primeira chamada. */
+    public static void guardarVersao(Context c) {
+        try {
+            String v = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            c.getSharedPreferences(ARQ, Context.MODE_PRIVATE).edit().putString("versao_app", v).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static String versao(Context c) {
+        String v = c.getApplicationContext().getSharedPreferences(ARQ, Context.MODE_PRIVATE)
+                .getString("versao_app", null);
+        if (v == null) {
+            guardarVersao(c);
+            v = c.getApplicationContext().getSharedPreferences(ARQ, Context.MODE_PRIVATE)
+                    .getString("versao_app", "?");
+        }
+        return "v" + v;
+    }
+
     private Prefs(Context c) {
         sp = c.getApplicationContext().getSharedPreferences(ARQ, Context.MODE_PRIVATE);
     }

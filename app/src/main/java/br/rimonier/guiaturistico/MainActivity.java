@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = Prefs.de(this);
+        Prefs.guardarVersao(this);
         Configuration.getInstance().setUserAgentValue(getPackageName());
         // A abertura da tela cheia quando o lugar foi avisado
         Intent it = getIntent();
@@ -202,6 +203,15 @@ public class MainActivity extends Activity {
 
         raiz.addView(campoTopo());
 
+        // Versão na cara: o usuário sempre sabe qual está usando
+        TextView tituloApp = new TextView(this);
+        tituloApp.setText("Guia Turístico " + Prefs.versao(this));
+        tituloApp.setTextSize(24f);
+        tituloApp.setTextColor(getColor(R.color.textoClaro));
+        tituloApp.setTypeface(null, android.graphics.Typeface.BOLD);
+        tituloApp.setPadding(0, (int) (6 * getResources().getDisplayMetrics().density), 0, 0);
+        raiz.addView(tituloApp);
+
         Banco bd = Banco.de(this);
         long agora = System.currentTimeMillis();
         long varredura = prefs.ultimaVarredura();
@@ -210,7 +220,7 @@ public class MainActivity extends Activity {
         else if (varredura == 0) status = "Ligando o GPS…";
         else status = "Guiando · atualizado " + quando(varredura);
         TextView sub = new TextView(this);
-        sub.setText(status + " · " + bd.contar() + " lugares guardados");
+        sub.setText(Prefs.versao(this) + " · " + status + " · " + bd.contar() + " lugares guardados");
         sub.setTextSize(13f);
         sub.setTextColor(getColor(R.color.textoSuave));
         raiz.addView(sub);
@@ -740,11 +750,7 @@ public class MainActivity extends Activity {
         ll.addView(limpar);
 
         TextView versao = new TextView(this);
-        try {
-            versao.setText("Versão " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
-        } catch (Exception e) {
-            versao.setText("");
-        }
+        versao.setText("Guia Turístico " + Prefs.versao(this));
         versao.setTextSize(12f);
         versao.setTextColor(getColor(R.color.textoSuave));
         versao.setPadding(0, pad, 0, 0);
