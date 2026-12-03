@@ -1,0 +1,13 @@
+# Build
+.gradle/
+build/
+app/build/
+local.properties
+
+# Android Studio
+.idea/
+*.iml
+.DS_Store
+
+# APK já compilado (o do repositório sai pelo Releases)
+apk/

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="TemaGuia" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/dourado</item>
+        <item name="colorPrimaryDark">@color/fundoEscuro</item>
+        <item name="colorAccent">@color/dourado</item>
+        <item name="android:windowBackground">@color/fundoEscuro</item>
+        <item name="android:statusBarColor">@color/fundoEscuro</item>
+        <item name="android:navigationBarColor">@color/fundoEscuro</item>
+    </style>
+</resources>

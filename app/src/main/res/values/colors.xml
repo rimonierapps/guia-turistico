@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dourado">#C9A227</color>
+    <color name="douradoEscuro">#9C7A12</color>
+    <color name="fundoEscuro">#12151C</color>
+    <color name="fundoCartao">#1E2430</color>
+    <color name="textoClaro">#F2F2F2</color>
+    <color name="textoSuave">#B8BFCC</color>
+    <color name="verdeOk">#2E9E5B</color>
+    <color name="vermelho">#C0392B</color>
+</resources>

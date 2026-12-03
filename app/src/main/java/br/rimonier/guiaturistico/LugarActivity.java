@@ -1,0 +1,580 @@
+package br.rimonier.guiaturistico;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.osmdroid.config.Configuration;
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.overlay.Marker;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A tela cheia do lugar.
+ *
+ * No topo fica o campo com o nome do lugar que está sendo mostrado. Dá para
+ * editar o nome (rua, bairro, cidade ou país) e apertar Enter: o app pesquisa
+ * de novo esse nome — serve também para testar qualquer lugar do mundo.
+ *
+ * O conteúdo já vem do banco local e aparece na hora; o que faltar é
+ * completado em segundo plano.
+ */
+public class LugarActivity extends Activity {
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private Banco.Lugar lugar;
+    private int modo;
+    private MapView mapa;
+    private boolean carregando;
+
+    private final BroadcastReceiver receptor = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            String chave = Prefs.de(LugarActivity.this).chaveLugarAberto();
+            if (chave != null && (lugar == null || !chave.equals(lugar.chave))) {
+                carregar(chave);
+            }
+        }
+    };
+
+    static Intent intentPara(Context c, String chave, boolean telaCheia) {
+        Intent i = new Intent(c, LugarActivity.class);
+        i.putExtra("chave", chave);
+        i.putExtra("auto", telaCheia);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return i;
+    }
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Configuration.getInstance().setUserAgentValue(getPackageName());
+        String chave = getIntent().getStringExtra("chave");
+        carregar(chave);
+        IntentFilter f = new IntentFilter("br.rimonier.guiaturistico.LUGAR");
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receptor, f, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receptor, f);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        carregar(intent.getStringExtra("chave"));
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        try {
+            unregisterReceiver(receptor);
+        } catch (Exception ignored) {
+        }
+        if (mapa != null) mapa.onDetach();
+    }
+
+    private void carregar(String chave) {
+        Banco bd = Banco.de(this);
+        lugar = bd.porChave(chave);
+        modo = Prefs.de(this).modo();
+        if (lugar == null) {
+            Toast.makeText(this, "Lugar não encontrado no banco local.", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+        Prefs.de(this).setLugarAberto(lugar.chave);
+        desenhar();
+        completar();
+    }
+
+    /** Preenche o que falta em segundo plano e redesenha. */
+    private void completar() {
+        if (carregando) return;
+        final Prefs prefs = Prefs.de(this);
+        carregando = true;
+        new Thread(() -> {
+            Banco.Lugar atual;
+            try {
+                Varredura.completar(this, lugar);
+                atual = Banco.de(this).porChave(lugar.chave);
+            } catch (Exception e) {
+                Log.d("completar tela: " + e);
+                return;
+            }
+            if (atual == null) return;
+            boolean faltaAula = prefs.modo() != Prefs.MODO_CONVENCIONAL && prefs.temChaveIA()
+                    && (atual.aula == null || atual.modoAula < prefs.modo());
+            if (faltaAula) {
+                String aula = Assistente.gerar(prefs, atual, null, null, prefs.modo());
+                if (aula != null) {
+                    Banco.de(this).marcarAula(atual.chave, aula, prefs.modo());
+                    atual = Banco.de(this).porChave(atual.chave);
+                }
+            }
+            final Banco.Lugar fim = atual;
+            h.post(() -> {
+                carregando = false;
+                lugar = fim;
+                modo = prefs.modo();
+                desenhar();
+                baixarFoto();
+            });
+        }, "lugar").start();
+    }
+
+    private void baixarFoto() {
+        if (lugar == null || lugar.foto == null || lugar.foto.isEmpty()) return;
+        final String url = lugar.foto;
+        if (Varredura.foto(url) != null) return;
+        new Thread(() -> {
+            Bitmap b = Avisos.baixarFoto(url);
+            if (b != null) {
+                Varredura.guardarFoto(url, b);
+                h.post(this::desenhar);
+            }
+        }, "foto-lugar").start();
+    }
+
+    private float dp(float v) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private TextView texto(String s, float tamanho, int cor) {
+        TextView t = new TextView(this);
+        t.setText(s == null ? "" : s);
+        t.setTextSize(tamanho);
+        t.setTextColor(cor);
+        t.setLineSpacing(dp(3), 1f);
+        return t;
+    }
+
+    /** Campo do topo: mostra (e permite trocar) o lugar pesquisado. */
+    private View campoBusca() {
+        LinearLayout topo = new LinearLayout(this);
+        topo.setOrientation(LinearLayout.HORIZONTAL);
+        topo.setPadding(0, (int) dp(8), 0, (int) dp(8));
+
+        EditText campo = new EditText(this);
+        campo.setSingleLine(true);
+        campo.setText(lugar == null ? "" : lugar.titulo);
+        campo.setHint("Rua, bairro, cidade ou país");
+        campo.setTextColor(getColor(R.color.textoClaro));
+        campo.setTextSize(16f);
+        campo.setBackgroundColor(getColor(R.color.fundoCartao));
+        campo.setPadding((int) dp(12), (int) dp(10), (int) dp(12), (int) dp(10));
+        campo.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        campo.setOnEditorActionListener((v, acao, evento) -> {
+            if (acao == EditorInfo.IME_ACTION_SEARCH || acao == EditorInfo.IME_ACTION_DONE
+                    || (evento != null && evento.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER)) {
+                pesquisarNome(campo.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        campo.setOnFocusChangeListener((v, foco) -> {
+            if (!foco) {
+                campo.setText(lugar == null ? "" : lugar.titulo);
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        topo.addView(campo, lp);
+
+        Button ir = new Button(this);
+        ir.setText("Ir");
+        ir.setOnClickListener(v -> pesquisarNome(campo.getText().toString()));
+        topo.addView(ir);
+        return topo;
+    }
+
+    /** Pesquisa pelo nome digitado no topo e troca a tela para o resultado. */
+    private void pesquisarNome(String nome) {
+        final String termo = nome == null ? "" : nome.trim();
+        if (termo.isEmpty()) return;
+        View vAtual = getCurrentFocus();
+        if (vAtual != null) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(vAtual.getWindowToken(), 0);
+        }
+        Toast.makeText(this, "Pesquisando " + termo + "…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Banco bd = Banco.de(this);
+            Banco.Lugar achado = null;
+
+            // 1) já está guardado?
+            for (Banco.Lugar l : bd.busca(termo, 8)) {
+                if (l.titulo.trim().equalsIgnoreCase(termo)) {
+                    achado = l;
+                    break;
+                }
+            }
+            if (achado == null) {
+                List<Banco.Lugar> cand = bd.busca(termo, 1);
+                if (!cand.isEmpty()) achado = cand.get(0);
+            }
+
+            // 2) procura pela Wikipédia (com ou sem prefixo de tipo)
+            if (achado == null) {
+                Fontes.Disp d = Fontes.wikipediaPorTitulo(termo, 0, 0, "atracao");
+                String titulo = d != null ? d.name : termo;
+                Fontes.Artigo art = Fontes.artigo(titulo);
+                if (art.resumo == null || art.resumo.isEmpty()) art = Fontes.artigo(termo);
+                if (art.resumo != null && !art.resumo.isEmpty()) {
+                    achado = montarLugarManual(bd, art.titulo, 0, 0, "wiki");
+                    String qid = Fontes.qidPorTitulo(art.titulo);
+                    if (qid != null) bd.atualizarCampo(achado.chave, "wikidata", qid);
+                }
+            }
+
+            // 3) procura no mapa (OpenStreetMap) — rua, bairro, cidade ou país
+            if (achado == null) {
+                double[] pos = nominatim(termo);
+                if (pos != null) {
+                    achado = montarLugarManual(bd, termo, pos[0], pos[1], "atracao");
+                    Fontes.Wikic wi = qidDoLugar(achado);
+                    if (wi != null) {
+                        bd.atualizarCampo(achado.chave, "wikidata", wi.qid);
+                    }
+                }
+            }
+
+            final Banco.Lugar fim = achado;
+            h.post(() -> {
+                if (fim == null) {
+                    Toast.makeText(this, "Não encontrei \"" + termo + "\".", Toast.LENGTH_LONG).show();
+                    desenhar();
+                } else {
+                    carregar(fim.chave);
+                }
+            });
+        }, "pesquisa-nome").start();
+    }
+
+    private Fontes.Wikic qidDoLugar(Banco.Lugar l) {
+        String qid = Fontes.qidPorTitulo(l.titulo);
+        if (qid == null) return null;
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        ids.add(qid);
+        return Fontes.wikidataPorIds(ids).get(qid);
+    }
+
+    static Banco.Lugar montarLugarManual(Banco bd, String titulo, double lat, double lon, String kind) {
+        Banco.Lugar l = new Banco.Lugar();
+        l.chave = "manual:" + titulo.toLowerCase(java.util.Locale.ROOT) + ":" + Math.round(lat * 1000) + ":" + Math.round(lon * 1000);
+        l.kind = kind;
+        l.titulo = titulo;
+        l.lat = lat;
+        l.lon = lon;
+        l.forca = 5.0;
+        bd.salvarBase(l);
+        Banco.Lugar s = bd.porChave(l.chave);
+        return s == null ? l : s;
+    }
+
+    private double[] nominatim(String termo) {
+        try {
+            String url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q="
+                    + Fontes.urlEncode(termo);
+            String raw = Fontes.httpTexto(url);
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            if (arr.length() > 0) {
+                org.json.JSONObject o = arr.getJSONObject(0);
+                return new double[]{o.getDouble("lat"), o.getDouble("lon")};
+            }
+        } catch (Exception e) {
+            Log.d("nominatim: " + e);
+        }
+        return null;
+    }
+
+    /** Tela: campo no topo + conteúdo. */
+    private void desenhar() {
+        if (lugar == null) return;
+        if (mapa != null) {
+            mapa.onDetach();
+            mapa = null;
+        }
+
+        LinearLayout raiz = new LinearLayout(this);
+        raiz.setOrientation(LinearLayout.VERTICAL);
+        raiz.setBackgroundColor(getColor(R.color.fundoEscuro));
+        raiz.addView(campoBusca());
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        ll.setPadding((int) dp(18), (int) dp(4), (int) dp(18), (int) dp(30));
+        sv.addView(ll);
+        raiz.addView(sv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView tipo = texto((lugar.tipo == null ? "Ponto de interesse" : lugar.tipo)
+                + (lugar.metros > 0 ? " · " + ServicoGuia.distTexto(lugar.metros) : ""),
+                13f, getColor(R.color.dourado));
+        tipo.setTypeface(null, Typeface.BOLD);
+        tipo.setAllCaps(true);
+        tipo.setLetterSpacing(0.08f);
+        ll.addView(tipo);
+
+        TextView titulo = texto(lugar.titulo, 30f, getColor(R.color.textoClaro));
+        titulo.setTypeface(null, Typeface.BOLD);
+        titulo.setPadding(0, (int) dp(6), 0, (int) dp(12));
+        ll.addView(titulo);
+
+        // Foto
+        Bitmap foto = Varredura.foto(lugar.foto);
+        if (foto != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(foto);
+            iv.setAdjustViewBounds(true);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            ll.addView(iv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(190)));
+        } else if (lugar.foto != null && !lugar.foto.isEmpty()) {
+            ll.addView(new ProgressBar(this));
+        }
+
+        // Mapa (só quando há posição)
+        if (lugar.lat != 0 || lugar.lon != 0) {
+            mapa = new MapView(this);
+            mapa.setTileSource(TileSourceFactory.MAPNIK);
+            mapa.setMultiTouchControls(false);
+            mapa.getController().setZoom(16.0);
+            mapa.getController().setCenter(new GeoPoint(lugar.lat, lugar.lon));
+            Marker m = new Marker(mapa);
+            m.setPosition(new GeoPoint(lugar.lat, lugar.lon));
+            m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mapa.getOverlays().add(m);
+            ll.addView(mapa, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(190)));
+            mapa.setOnClickListener(v -> {
+                Intent i = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("geo:" + lugar.lat + "," + lugar.lon));
+                try {
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        // FATOS: o que interessa de verdade — ano, data, nome, número
+        if (lugar.fatos != null && !lugar.fatos.isEmpty()) {
+            TextView rot = texto("Fatos", 12f, getColor(R.color.dourado));
+            rot.setTypeface(null, Typeface.BOLD);
+            rot.setAllCaps(true);
+            rot.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            ll.addView(rot);
+            for (String f : lugar.fatos.split("\n")) {
+                if (f.trim().isEmpty()) continue;
+                TextView linha = texto("• " + f.trim(), 16f, getColor(R.color.textoClaro));
+                linha.setPadding(0, (int) dp(5), 0, (int) dp(5));
+                ll.addView(linha);
+            }
+        }
+
+        // Aula (IA) ou resumo da Wikipédia
+        String principal = null;
+        String rotulo = null;
+        if (lugar.aula != null && !lugar.aula.trim().isEmpty()) {
+            principal = lugar.aula;
+            rotulo = "Aula · " + Prefs.nomeModo(lugar.modoAula);
+        } else if (lugar.resumo != null && !lugar.resumo.isEmpty()) {
+            principal = lugar.resumo;
+            rotulo = "Wikipédia";
+        }
+        if (principal != null) {
+            TextView rot = texto(rotulo, 12f, getColor(R.color.textoSuave));
+            rot.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            ll.addView(rot);
+            ll.addView(texto(principal, 17f, getColor(R.color.textoClaro)));
+        } else if (carregando) {
+            LinearLayout prep = new LinearLayout(this);
+            prep.setOrientation(LinearLayout.HORIZONTAL);
+            prep.setGravity(Gravity.CENTER_VERTICAL);
+            prep.setPadding(0, (int) dp(20), 0, 0);
+            prep.addView(new ProgressBar(this));
+            TextView aguardando = texto("Preparando a história…", 15f, getColor(R.color.textoSuave));
+            aguardando.setPadding((int) dp(10), 0, 0, 0);
+            prep.addView(aguardando);
+            ll.addView(prep);
+        }
+
+        if (lugar.curiosidade != null && !lugar.curiosidade.isEmpty()) {
+            TextView rot = texto("No mapa", 12f, getColor(R.color.textoSuave));
+            rot.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            ll.addView(rot);
+            ll.addView(texto(lugar.curiosidade, 15f, getColor(R.color.textoSuave)));
+        }
+
+        if (lugar.historia != null && !lugar.historia.isEmpty()) {
+            TextView botaoHist = new TextView(this);
+            botaoHist.setText("Ver a história completa");
+            botaoHist.setTextColor(getColor(R.color.dourado));
+            botaoHist.setTextSize(15f);
+            botaoHist.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            final boolean[] aberto = {false};
+            TextView historico = texto(Coletor.recortar(lugar.historia, 1600), 15f, getColor(R.color.textoClaro));
+            historico.setVisibility(View.GONE);
+            botaoHist.setOnClickListener(v -> {
+                aberto[0] = !aberto[0];
+                historico.setVisibility(aberto[0] ? View.VISIBLE : View.GONE);
+                botaoHist.setText(aberto[0] ? "Recolher a história" : "Ver a história completa");
+            });
+            ll.addView(botaoHist);
+            ll.addView(historico);
+        }
+
+        if (lugar.ibge != null && !lugar.ibge.isEmpty()) {
+            TextView rot = texto("IBGE", 12f, getColor(R.color.textoSuave));
+            rot.setPadding(0, (int) dp(16), 0, (int) dp(4));
+            ll.addView(rot);
+            ll.addView(texto(lugar.ibge, 14f, getColor(R.color.textoSuave)));
+        }
+
+        // Fotos do Commons
+        List<String> fotos = new ArrayList<>();
+        if (lugar.fotos != null && !lugar.fotos.isEmpty()) {
+            for (String f : lugar.fotos.split("\\|")) if (!f.trim().isEmpty()) fotos.add(f.trim());
+        }
+        if (!fotos.isEmpty()) {
+            TextView rot = texto("Fotos · Wikimedia Commons", 12f, getColor(R.color.textoSuave));
+            rot.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            ll.addView(rot);
+            LinearLayout linha = new LinearLayout(this);
+            linha.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < Math.min(3, fotos.size()); i++) {
+                final String url = fotos.get(i);
+                ImageView iv = new ImageView(this);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Bitmap b = Varredura.foto(url);
+                if (b != null) {
+                    iv.setImageBitmap(b);
+                } else {
+                    iv.setBackgroundColor(getColor(R.color.fundoCartao));
+                    new Thread(() -> {
+                        Bitmap bb = Avisos.baixarFoto(url);
+                        if (bb != null) {
+                            Varredura.guardarFoto(url, bb);
+                            h.post(() -> iv.setImageBitmap(bb));
+                        }
+                    }, "foto-com").start();
+                }
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) dp(90), 1f);
+                lp.setMargins((int) dp(2), 0, (int) dp(2), 0);
+                linha.addView(iv, lp);
+                iv.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+            ll.addView(linha);
+        }
+
+        // Fontes
+        if (lugar.fontes != null && !lugar.fontes.isEmpty()) {
+            TextView rot = texto("Fontes", 12f, getColor(R.color.textoSuave));
+            rot.setPadding(0, (int) dp(16), 0, (int) dp(4));
+            ll.addView(rot);
+            for (String f : Coletor.linhasFontes(lugar.fontes)) {
+                final String textoF = f;
+                TextView t = texto(f, 14f, getColor(R.color.dourado));
+                t.setPadding(0, (int) dp(4), 0, 0);
+                t.setOnClickListener(v -> {
+                    int idx = textoF.indexOf("http");
+                    if (idx > 0) {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(textoF.substring(idx))));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+                ll.addView(t);
+            }
+        }
+
+        // Ações
+        LinearLayout acoes = new LinearLayout(this);
+        acoes.setOrientation(LinearLayout.HORIZONTAL);
+        acoes.setPadding(0, (int) dp(24), 0, 0);
+
+        Button favorito = new Button(this);
+        favorito.setText(lugar.favorito ? "★ Salvo" : "☆ Salvar");
+        favorito.setOnClickListener(v -> {
+            Banco bd = Banco.de(this);
+            Banco.Lugar atual = bd.porChave(lugar.chave);
+            boolean novo = atual == null || !atual.favorito;
+            bd.setFavorito(lugar.chave, novo);
+            lugar.favorito = novo;
+            desenhar();
+        });
+        acoes.addView(favorito);
+
+        Button gerar = new Button(this);
+        Prefs prefs = Prefs.de(this);
+        gerar.setText(prefs.temChaveIA() ? "Aula com IA" : "IA (sem chave)");
+        gerar.setOnClickListener(v -> {
+            Prefs p = Prefs.de(this);
+            if (!p.temChaveIA()) {
+                new AlertDialog.Builder(this)
+                        .setTitle("IA opcional")
+                        .setMessage("O app funciona com a Wikipédia. Para a aula por IA, cadastre a chave em Ajustes → Assistente de IA.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                return;
+            }
+            if (p.modo() == Prefs.MODO_CONVENCIONAL) {
+                p.setModo(Prefs.MODO_INTELIGENTE);
+            }
+            bancoLimparAula();
+            Toast.makeText(this, "Preparando a aula…", Toast.LENGTH_SHORT).show();
+            completar();
+        });
+        acoes.addView(gerar);
+
+        Button fechar = new Button(this);
+        fechar.setText("Fechar");
+        fechar.setOnClickListener(v -> finish());
+        acoes.addView(fechar);
+        ll.addView(acoes);
+
+        setContentView(raiz);
+    }
+
+    private void bancoLimparAula() {
+        Banco.de(this).limparAula(lugar.chave);
+        Banco.Lugar l = Banco.de(this).porChave(lugar.chave);
+        if (l != null) lugar = l;
+    }
+}

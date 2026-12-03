@@ -1,0 +1,795 @@
+package br.rimonier.guiaturistico;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.content.ContextCompat;
+import androidx.core.widget.ImageViewCompat;
+
+import org.osmdroid.config.Configuration;
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.overlay.Marker;
+
+import java.util.List;
+
+/** Tela principal: "Onde estou", pontos por perto, busca, favoritos e ajustes. */
+public class MainActivity extends Activity {
+
+    private static final int PEDIDO_PERMISSAO = 10;
+
+    private Prefs prefs;
+    private boolean telaMapa;
+    private boolean editandoCampo;
+    private String rascunhoNome = "";
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Runnable atualizar = new Runnable() {
+        @Override
+        public void run() {
+            montar();
+            h.postDelayed(this, 30000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = Prefs.de(this);
+        Configuration.getInstance().setUserAgentValue(getPackageName());
+        // A abertura da tela cheia quando o lugar foi avisado
+        Intent it = getIntent();
+        if (it != null && it.hasExtra("chave")) {
+            irParaTela(it.getStringExtra("chave"));
+        }
+        montar();
+        pedirPermissoes();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && intent.hasExtra("chave")) {
+            irParaTela(intent.getStringExtra("chave"));
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        montar();
+        h.removeCallbacks(atualizar);
+        h.postDelayed(atualizar, 30000);
+        // Abre a tela do lugar avisado, se a informação chegou enquanto o app estava fechado
+        abrirPendente();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        h.removeCallbacks(atualizar);
+    }
+
+    private void irParaTela(String chave) {
+        Intent i = LugarActivity.intentPara(this, chave, true);
+        startActivity(i);
+    }
+
+    private void abrirPendente() {
+        String p = prefs.chavePendente();
+        if (p != null) {
+            prefs.setPendente(null);
+            startActivity(LugarActivity.intentPara(this, p, false));
+        }
+    }
+
+    /** ------------------------------------------------------------------ */
+    /** Permissões --------------------------------------------------------- */
+    /** ------------------------------------------------------------------ */
+
+    private void pedirPermissoes() {
+        java.util.List<String> faltam = new java.util.ArrayList<>();
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            faltam.add(android.Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            faltam.add(android.Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!faltam.isEmpty()) {
+            requestPermissions(faltam.toArray(new String[0]), PEDIDO_PERMISSAO);
+        } else if (prefs.acompanharEmSegundoPlano() && !ServicoGuia.estaRodando()) {
+            ServicoGuia.iniciar(this);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int codigo, String[] p, int[] r) {
+        super.onRequestPermissionsResult(codigo, p, r);
+        boolean ok = true;
+        for (int x : r) if (x != PackageManager.PERMISSION_GRANTED) ok = false;
+        if (ok) {
+            ServicoGuia.iniciar(this);
+        } else {
+            Toast.makeText(this, "Sem a localização o guia não consegue avisar os lugares.", Toast.LENGTH_LONG).show();
+        }
+        montar();
+    }
+
+    /** ------------------------------------------------------------------ */
+    /** Tela ---------------------------------------------------------------- */
+    /** ------------------------------------------------------------------ */
+
+    private Location minhaPosicao() {
+        try {
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED) return null;
+            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            Location l = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            if (l == null) l = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+            return l;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private boolean temInternet() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        Network n = cm.getActiveNetwork();
+        if (n == null) return false;
+        NetworkCapabilities c = cm.getNetworkCapabilities(n);
+        return c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private View cartao(String titulo, String texto, Runnable aoTocar) {
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        ll.setPadding(pad, pad, pad, pad);
+
+        TextView t = new TextView(this);
+        t.setText(titulo);
+        t.setTextSize(18f);
+        t.setTextColor(getColor(R.color.dourado));
+        ll.addView(t);
+
+        if (texto != null && !texto.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(texto);
+            s.setTextSize(14f);
+            s.setTextColor(getColor(R.color.textoSuave));
+            ll.addView(s);
+        }
+        if (aoTocar != null) {
+            ll.setClickable(true);
+            ll.setBackgroundResource(android.R.drawable.list_selector_background);
+            ll.setOnClickListener(v -> aoTocar.run());
+        }
+        return ll;
+    }
+
+    private void montar() {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(getColor(R.color.fundoEscuro));
+        LinearLayout raiz = new LinearLayout(this);
+        raiz.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        raiz.setPadding(pad, pad, pad, pad);
+        sv.addView(raiz);
+
+        raiz.addView(campoTopo());
+
+        Banco bd = Banco.de(this);
+        long agora = System.currentTimeMillis();
+        long varredura = prefs.ultimaVarredura();
+        String status;
+        if (!ServicoGuia.estaRodando()) status = "Acompanhamento parado";
+        else if (varredura == 0) status = "Ligando o GPS…";
+        else status = "Guiando · atualizado " + quando(varredura);
+        TextView sub = new TextView(this);
+        sub.setText(status + " · " + bd.contar() + " lugares guardados");
+        sub.setTextSize(13f);
+        sub.setTextColor(getColor(R.color.textoSuave));
+        raiz.addView(sub);
+
+        Location loc = minhaPosicao();
+        if (loc != null) {
+            String onde = ondeEstou(loc);
+            TextView ondeT = new TextView(this);
+            ondeT.setText("📍 Você está em: " + onde);
+            ondeT.setTextSize(16f);
+            ondeT.setTextColor(getColor(R.color.textoClaro));
+            ondeT.setPadding(0, pad, 0, 0);
+            raiz.addView(ondeT);
+        } else {
+            TextView sem = new TextView(this);
+            sem.setText("📍 Sem posição do GPS ainda. Vá para uma área aberta.");
+            sem.setTextColor(getColor(R.color.textoSuave));
+            raiz.addView(sem);
+        }
+
+        if (!temInternet()) {
+            TextView off = new TextView(this);
+            off.setText("⚠️ Sem internet: mostrando o que já está guardado.");
+            off.setTextColor(getColor(R.color.dourado));
+            raiz.addView(off);
+        }
+
+        // Ao voltar (informação já guardada): abre na hora
+        String atualChave = prefs.chaveLugarAberto();
+        Banco.Lugar atual = bd.porChave(atualChave);
+        if (atual != null && atual.metros < 900 && Coletor.temSubstancia(atual)) {
+            View c = cartao("🏛️ " + atual.titulo,
+                    "Agora · " + ServicoGuia.distTexto(atual.metros) + "\n"
+                            + Coletor.primeiraFrase(atual.paraAviso(), 150),
+                    () -> startActivity(LugarActivity.intentPara(this, atual.chave, false)));
+            raiz.addView(c);
+        }
+
+        // Botões
+        LinearLayout botoes = new LinearLayout(this);
+        botoes.setOrientation(LinearLayout.HORIZONTAL);
+        Button iniciar = new Button(this);
+        iniciar.setText(ServicoGuia.estaRodando() && prefs.acompanharEmSegundoPlano() ? "Pausar" : "Acompanhar");
+        iniciar.setOnClickListener(v -> {
+            if (ServicoGuia.estaRodando() && prefs.acompanharEmSegundoPlano()) {
+                prefs.setSegundoPlano(false);
+                ServicoGuia.parar(this);
+            } else {
+                prefs.setSegundoPlano(true);
+                ServicoGuia.iniciar(this);
+            }
+            montar();
+        });
+        botoes.addView(iniciar);
+
+        Button mapaB = new Button(this);
+        mapaB.setText(telaMapa ? "Lista" : "Mapa");
+        mapaB.setOnClickListener(v -> {
+            telaMapa = !telaMapa;
+            montar();
+        });
+        botoes.addView(mapaB);
+
+        Button ajustes = new Button(this);
+        ajustes.setText("Ajustes");
+        ajustes.setOnClickListener(v -> abrirAjustes());
+        botoes.addView(ajustes);
+        raiz.addView(botoes);
+
+        if (telaMapa) {
+            MapView mapa = new MapView(this);
+            mapa.setTileSource(TileSourceFactory.MAPNIK);
+            mapa.setMultiTouchControls(true);
+            mapa.getController().setZoom(15.5);
+            GeoPoint eu = loc != null ? new GeoPoint(loc.getLatitude(), loc.getLongitude())
+                    : new GeoPoint(-23.5614, -46.6559);
+            mapa.getController().setCenter(eu);
+            Marker mEu = new Marker(mapa);
+            mEu.setPosition(eu);
+            mEu.setTitle("Você");
+            mEu.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+            mEu.setIcon(ContextCompat.getDrawable(this, R.drawable.icone_guia));
+            mapa.getOverlays().add(mEu);
+            if (loc != null) {
+                for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), 1500, 40)) {
+                    Marker m = new Marker(mapa);
+                    m.setPosition(new GeoPoint(l.lat, l.lon));
+                    m.setTitle(l.titulo);
+                    m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+                    m.setOnMarkerClickListener((mm, mp) -> {
+                        startActivity(LugarActivity.intentPara(this, l.chave, false));
+                        return true;
+                    });
+                    mapa.getOverlays().add(m);
+                }
+            }
+            LinearLayout au = new LinearLayout(this);
+            au.setOrientation(LinearLayout.VERTICAL);
+            raiz.addView(mapa, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (int) (360 * getResources().getDisplayMetrics().density)));
+        }
+
+        // Por perto
+        TextView tPerto = new TextView(this);
+        tPerto.setText("Por perto (raio de 500 m)");
+        tPerto.setTextSize(18f);
+        tPerto.setTextColor(getColor(R.color.textoClaro));
+        tPerto.setPadding(0, pad, 0, 0);
+        raiz.addView(tPerto);
+
+        if (loc == null) {
+            raiz.addView(cartao("Aguardando o GPS", "Assim que o celular pegar a posição, os lugares com história aparecem aqui.", null));
+        } else {
+            List<Banco.Lugar> perto = bd.proximos(loc.getLatitude(), loc.getLongitude(), 500, 20);
+            if (perto.isEmpty()) {
+                raiz.addView(cartao("Nada catalogado por aqui ainda",
+                        "Fique um minuto no mesmo lugar e toque em Atualizar nos Ajustes. A coleta é diferente em cada bairro.", null));
+            }
+            for (Banco.Lugar l : perto) {
+                String texto = ServicoGuia.distTexto(l.metros) + " · "
+                        + (l.tipo == null ? "ponto de interesse" : l.tipo)
+                        + (Coletor.temSubstancia(l) ? "" : " · preparando a história…");
+                raiz.addView(cartao(l.titulo, texto,
+                        () -> startActivity(LugarActivity.intentPara(this, l.chave, false))));
+            }
+        }
+
+        // Favoritos
+        List<Banco.Lugar> favs = bd.favoritos();
+        if (!favs.isEmpty()) {
+            TextView tFav = new TextView(this);
+            tFav.setText("Favoritos");
+            tFav.setTextSize(18f);
+            tFav.setTextColor(getColor(R.color.textoClaro));
+            tFav.setPadding(0, pad, 0, 0);
+            raiz.addView(tFav);
+            for (Banco.Lugar l : favs) {
+                raiz.addView(cartao("★ " + l.titulo, l.tipo,
+                        () -> startActivity(LugarActivity.intentPara(this, l.chave, false))));
+            }
+        }
+
+        // Histórico do dia
+        List<String[]> hist = bd.historico(8);
+        if (!hist.isEmpty()) {
+            TextView tH = new TextView(this);
+            tH.setText("Sua viagem de hoje");
+            tH.setTextSize(18f);
+            tH.setTextColor(getColor(R.color.textoClaro));
+            tH.setPadding(0, pad, 0, 0);
+            raiz.addView(tH);
+            for (String[] x : hist) {
+                if (x[2] == null) continue;
+                raiz.addView(cartao(x[2], quando(Long.parseLong(x[1])), null));
+            }
+        }
+
+        setContentView(sv);
+    }
+
+    /**
+     * Campo no topo: mostra o lugar que está sendo exibido (rua, bairro ou
+     * cidade). Se editar e apertar Enter, pesquisa o nome digitado — serve
+     * também para testar qualquer lugar.
+     */
+    private View campoTopo() {
+        LinearLayout topo = new LinearLayout(this);
+        topo.setOrientation(LinearLayout.HORIZONTAL);
+        int pad = (int) (8 * getResources().getDisplayMetrics().density);
+        topo.setPadding(0, pad, 0, pad);
+
+        EditText campo = new EditText(this);
+        campo.setSingleLine(true);
+        campo.setTextSize(16f);
+        campo.setTextColor(getColor(R.color.textoClaro));
+        campo.setBackgroundColor(getColor(R.color.fundoCartao));
+        campo.setPadding(pad, pad, pad, pad);
+        campo.setHint("Rua, bairro, cidade ou país");
+        campo.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        campo.setText(editandoCampo ? rascunhoNome : nomeNoTopo());
+        campo.setOnFocusChangeListener((v, foco) -> {
+            editandoCampo = foco;
+            if (!foco) {
+                rascunhoNome = campo.getText().toString();
+            }
+        });
+        campo.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                rascunhoNome = s.toString();
+            }
+        });
+        campo.setOnEditorActionListener((v, acao, evento) -> {
+            boolean enter = acao == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    || acao == android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                    || (evento != null && evento.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER);
+            if (enter) {
+                editandoCampo = false;
+                pesquisarNome(rascunhoNome);
+                return true;
+            }
+            return false;
+        });
+        topo.addView(campo, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button ir = new Button(this);
+        ir.setText("Ir");
+        ir.setOnClickListener(v -> {
+            editandoCampo = false;
+            pesquisarNome(campo.getText().toString());
+        });
+        topo.addView(ir);
+        return topo;
+    }
+
+    /** Nome do lugar que está sendo mostrado: rua atual, senão bairro/cidade. */
+    private String nomeNoTopo() {
+        if (rascunhoNome != null && !rascunhoNome.isEmpty() && editandoCampo) return rascunhoNome;
+        Banco bd = Banco.de(this);
+        Banco.Lugar aberto = bd.porChave(prefs.chaveLugarAberto());
+        Location loc = minhaPosicao();
+        if (loc != null) {
+            // rua mais próxima com história no raio
+            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 30)) {
+                if (!Coletor.temSubstancia(l)) continue;
+                if ("via".equals(l.kind) || "praca".equals(l.kind)) return l.titulo;
+                break;
+            }
+            String onde = ondeEstou(loc);
+            if (onde != null && !onde.isEmpty()) return onde;
+        }
+        if (aberto != null) return aberto.titulo;
+        return rascunhoNome == null ? "" : rascunhoNome;
+    }
+
+    /** Pesquisa o nome digitado no topo (funciona como teste de qualquer lugar). */
+    private void pesquisarNome(String nome) {
+        final String termo = nome == null ? "" : nome.trim();
+        if (termo.isEmpty()) return;
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        View foco = getCurrentFocus();
+        if (imm != null && foco != null) imm.hideSoftInputFromWindow(foco.getWindowToken(), 0);
+        Toast.makeText(this, "Pesquisando " + termo + "…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Banco bd = Banco.de(this);
+            Banco.Lugar achado = null;
+            for (Banco.Lugar l : bd.busca(termo, 8)) {
+                if (l.titulo.trim().equalsIgnoreCase(termo)) {
+                    achado = l;
+                    break;
+                }
+            }
+            if (achado == null) {
+                List<Banco.Lugar> cand = bd.busca(termo, 1);
+                if (!cand.isEmpty()) achado = cand.get(0);
+            }
+            Fontes.Artigo art = null;
+            if (achado == null) {
+                String titulo = termo;
+                Fontes.Disp d = Fontes.wikipediaPorTitulo(termo, 0, 0, "atracao");
+                if (d != null) titulo = d.name;
+                art = Fontes.artigo(titulo);
+                if (art.resumo == null || art.resumo.isEmpty()) art = Fontes.artigo(termo);
+                if (art.resumo != null && !art.resumo.isEmpty()) {
+                    achado = LugarActivity.montarLugarManual(bd, art.titulo, 0, 0, "wiki");
+                    String qid = Fontes.qidPorTitulo(art.titulo);
+                    if (qid != null) bd.atualizarCampo(achado.chave, "wikidata", qid);
+                }
+            }
+            if (achado == null) {
+                double[] pos = nominatim(termo);
+                if (pos != null) {
+                    achado = LugarActivity.montarLugarManual(bd, termo, pos[0], pos[1], "atracao");
+                    String qid = Fontes.qidPorTitulo(termo);
+                    if (qid != null) bd.atualizarCampo(achado.chave, "wikidata", qid);
+                }
+            }
+            final Banco.Lugar fim = achado;
+            h.post(() -> {
+                if (fim == null) {
+                    Toast.makeText(this, "Não encontrei \"" + termo + "\".", Toast.LENGTH_LONG).show();
+                    montar();
+                } else {
+                    startActivity(LugarActivity.intentPara(this, fim.chave, false));
+                }
+            });
+        }, "pesquisa-nome").start();
+    }
+
+    private double[] nominatim(String termo) {
+        try {
+            String url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q="
+                    + Fontes.urlEncode(termo);
+            org.json.JSONArray arr = new org.json.JSONArray(Fontes.httpTexto(url));
+            if (arr.length() > 0) {
+                org.json.JSONObject o = arr.getJSONObject(0);
+                return new double[]{o.getDouble("lat"), o.getDouble("lon")};
+            }
+        } catch (Exception e) {
+            Log.d("nominatim: " + e);
+        }
+        return null;
+    }
+
+    /** Onde estou: nome do bairro e cidade guardados da última varredura. */
+    private String ondeEstou(Location loc) {
+        Banco bd = Banco.de(this);
+        List<Banco.Lugar> perto = bd.proximos(loc.getLatitude(), loc.getLongitude(), 3000, 200);
+        String bairro = null, cidade = null;
+        for (Banco.Lugar l : perto) {
+            if ("cidade".equals(l.kind) && cidade == null) cidade = l.titulo;
+            if ("bairro".equals(l.kind) && bairro == null && l.metros < 3000) bairro = l.titulo;
+        }
+        if (bairro != null && cidade != null) return bairro.replace("Bairro ", "") + ", " + cidade;
+        if (bairro != null) return bairro.replace("Bairro ", "");
+        if (cidade != null) return cidade;
+        return String.format(java.util.Locale.US, "%.4f, %.4f", loc.getLatitude(), loc.getLongitude());
+    }
+
+    private static String quando(long t) {
+        if (t <= 0) return "nunca";
+        long min = (System.currentTimeMillis() - t) / 60000;
+        if (min < 1) return "agora";
+        if (min < 60) return "há " + min + " min";
+        return "há " + (min / 60) + " h";
+    }
+
+    /** ------------------------------------------------------------------ */
+    /** Ajustes ------------------------------------------------------------ */
+    /** ------------------------------------------------------------------ */
+
+    private void abrirAjustes() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        ll.setPadding(pad, pad, pad, pad);
+        sv.addView(ll);
+
+        TextView t = new TextView(this);
+        t.setText("Ajustes");
+        t.setTextSize(24f);
+        t.setTextColor(getColor(R.color.textoClaro));
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        ll.addView(t);
+
+        // --- Processamento ---
+        TextView tModo = new TextView(this);
+        tModo.setText("Como preparar a informação");
+        tModo.setTextSize(18f);
+        tModo.setTextColor(getColor(R.color.dourado));
+        tModo.setPadding(0, pad, 0, 0);
+        ll.addView(tModo);
+
+        for (int m = 0; m <= 2; m++) {
+            final int modo = m;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setPadding(0, pad / 2, 0, pad / 2);
+            TextView marca = new TextView(this);
+            marca.setText(prefs.modo() == m ? "◉ " : "○ ");
+            marca.setTextSize(20f);
+            marca.setTextColor(getColor(R.color.dourado));
+            item.addView(marca);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView nome = new TextView(this);
+            nome.setText(Prefs.nomeModo(m));
+            nome.setTextSize(16f);
+            nome.setTextColor(getColor(R.color.textoClaro));
+            TextView desc = new TextView(this);
+            desc.setText(Prefs.descricaoModo(m));
+            desc.setTextSize(12f);
+            desc.setTextColor(getColor(R.color.textoSuave));
+            col.addView(nome);
+            col.addView(desc);
+            item.addView(col);
+            item.setClickable(true);
+            item.setOnClickListener(v -> {
+                prefs.setModo(modo);
+                abrirAjustes();
+            });
+            ll.addView(item);
+        }
+
+        // --- Chave de IA ---
+        TextView tIA = new TextView(this);
+        tIA.setText("Assistente de IA (opcional)");
+        tIA.setTextSize(18f);
+        tIA.setTextColor(getColor(R.color.dourado));
+        tIA.setPadding(0, pad, 0, 0);
+        ll.addView(tIA);
+
+        TextView estadoIA = new TextView(this);
+        estadoIA.setText(prefs.temChaveIA()
+                ? "Chave cadastrada: ••••••" + fim(prefs.chaveIA()) + " · modelo " + prefs.modeloIA()
+                : "Sem chave: o app funciona só com a Wikipédia.");
+        estadoIA.setTextColor(getColor(R.color.textoSuave));
+        ll.addView(estadoIA);
+
+        LinearLayout linhaIA = new LinearLayout(this);
+        Button definir = new Button(this);
+        definir.setText(prefs.temChaveIA() ? "Trocar chave" : "Cadastrar chave");
+        definir.setOnClickListener(v -> pedirChave());
+        linhaIA.addView(definir);
+        if (prefs.temChaveIA()) {
+            Button remover = new Button(this);
+            remover.setText("Remover");
+            remover.setOnClickListener(v -> {
+                prefs.setChaveIA(null);
+                abrirAjustes();
+            });
+            linhaIA.addView(remover);
+        }
+        ll.addView(linhaIA);
+
+        if (prefs.temChaveIA()) {
+            Button testar = new Button(this);
+            testar.setText("Testar conexão com a IA");
+            testar.setOnClickListener(v -> {
+                testar.setEnabled(false);
+                testar.setText("Testando…");
+                new Thread(() -> {
+                    String erro = Assistente.testar(prefs);
+                    h.post(() -> {
+                        testar.setEnabled(true);
+                        testar.setText("Testar conexão com a IA");
+                        Toast.makeText(this, erro == null ? "IA funcionando!" : erro, Toast.LENGTH_LONG).show();
+                    });
+                }, "teste-ia").start();
+            });
+            ll.addView(testar);
+        }
+
+        TextView nota = new TextView(this);
+        nota.setText("A chave fica guardada só neste celular, criptografada. O aplicativo funciona normalmente sem ela.");
+        nota.setTextSize(12f);
+        nota.setTextColor(getColor(R.color.textoSuave));
+        ll.addView(nota);
+
+        // --- Raio e tolerância ---
+        TextView tRaio = new TextView(this);
+        tRaio.setText("Raio e tolerância");
+        tRaio.setTextSize(18f);
+        tRaio.setTextColor(getColor(R.color.dourado));
+        tRaio.setPadding(0, pad, 0, 0);
+        ll.addView(tRaio);
+
+        Button raioB = new Button(this);
+        raioB.setText("Avisar dentro de " + prefs.raio() + " m");
+        raioB.setOnClickListener(v -> escolherNumero("Raio do aviso (metros)", prefs.raio(),
+                new int[]{300, 500, 800, 1000}, r -> {
+                    prefs.setRaio(r);
+                    abrirAjustes();
+                }));
+        ll.addView(raioB);
+
+        Button tolB = new Button(this);
+        tolB.setText("Tolerância para bairros: " + prefs.tolerancia() + " m");
+        tolB.setOnClickListener(v -> escolherNumero("Tolerância (metros)", prefs.tolerancia(),
+                new int[]{1000, 3000, 5000}, r -> {
+                    prefs.setTolerancia(r);
+                    abrirAjustes();
+                }));
+        ll.addView(tolB);
+
+        TextView notaRaio = new TextView(this);
+        notaRaio.setText("A tolerância vale para bairro e cidade: eles avisam mais cedo, enquanto pontos e ruas usam o raio.");
+        notaRaio.setTextSize(12f);
+        notaRaio.setTextColor(getColor(R.color.textoSuave));
+        ll.addView(notaRaio);
+
+        // --- Avisos ---
+        TextView tAv = new TextView(this);
+        tAv.setText("Avisos");
+        tAv.setTextSize(18f);
+        tAv.setTextColor(getColor(R.color.dourado));
+        tAv.setPadding(0, pad, 0, 0);
+        ll.addView(tAv);
+
+        Button tela = new Button(this);
+        tela.setText("Abrir a tela cheia sozinha: " + (prefs.avisoDeTela() ? "sim" : "não"));
+        tela.setOnClickListener(v -> {
+            prefs.setAvisoDeTela(!prefs.avisoDeTela());
+            abrirAjustes();
+        });
+        ll.addView(tela);
+
+        // --- Ações ---
+        TextView tAc = new TextView(this);
+        tAc.setText("Ações");
+        tAc.setTextSize(18f);
+        tAc.setTextColor(getColor(R.color.dourado));
+        tAc.setPadding(0, pad, 0, 0);
+        ll.addView(tAc);
+
+        Button atualizar = new Button(this);
+        atualizar.setText("Atualizar os lugares por perto agora");
+        atualizar.setOnClickListener(v -> {
+            Location l = minhaPosicao();
+            if (l == null) {
+                Toast.makeText(this, "Ainda sem posição do GPS.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            atualizar.setEnabled(false);
+            atualizar.setText("Preparando…");
+            new Thread(() -> {
+                Varredura.rodar(this, l);
+                h.post(() -> {
+                    montar();
+                });
+            }, "atualizar").start();
+        });
+        ll.addView(atualizar);
+
+        Button limpar = new Button(this);
+        limpar.setText("Zerar os avisos (voltar a avisar lugares já vistos)");
+        limpar.setOnClickListener(v -> {
+            prefs.limparVisitados();
+            Toast.makeText(this, "Pronto. Os lugares voltam a ser avisados.", Toast.LENGTH_SHORT).show();
+        });
+        ll.addView(limpar);
+
+        TextView versao = new TextView(this);
+        try {
+            versao.setText("Versão " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Exception e) {
+            versao.setText("");
+        }
+        versao.setTextSize(12f);
+        versao.setTextColor(getColor(R.color.textoSuave));
+        versao.setPadding(0, pad, 0, 0);
+        ll.addView(versao);
+
+        new AlertDialog.Builder(this)
+                .setView(sv)
+                .setNegativeButton("Fechar", (d, w) -> montar())
+                .setOnDismissListener(d -> montar())
+                .show();
+    }
+
+    private interface Escolha { void um(int v); }
+
+    private void escolherNumero(String titulo, int atual, int[] opcoes, Escolha aoEscolher) {
+        String[] nomes = new String[opcoes.length];
+        for (int i = 0; i < opcoes.length; i++) {
+            nomes[i] = opcoes[i] + " m" + (opcoes[i] == atual ? "  (atual)" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(titulo)
+                .setItems(nomes, (d, w) -> aoEscolher.um(opcoes[w]))
+                .show();
+    }
+
+    private static String fim(String s) {
+        if (s == null || s.length() < 4) return "";
+        return s.substring(s.length() - 4);
+    }
+
+    private void pedirChave() {
+        EditText e = new EditText(this);
+        e.setHint("sk-…");
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Chave da IA")
+                .setMessage("Cole a chave da API (DeepSeek). Ela fica só neste celular.")
+                .setView(e)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    prefs.setChaveIA(e.getText().toString());
+                    if (prefs.modo() == Prefs.MODO_CONVENCIONAL) prefs.setModo(Prefs.MODO_INTELIGENTE);
+                    abrirAjustes();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+}
