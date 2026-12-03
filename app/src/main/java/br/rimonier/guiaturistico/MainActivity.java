@@ -437,7 +437,93 @@ public class MainActivity extends Activity {
             pesquisarNome(campo.getText().toString());
         });
         topo.addView(ir);
-        return topo;
+
+        // Segunda linha do topo: os atalhos dos pontos de interesse, em ícones
+        // (ocupa pouco espaço e cabe o resto da aba ao lado).
+        LinearLayout atalhos = new LinearLayout(this);
+        atalhos.setOrientation(LinearLayout.HORIZONTAL);
+        atalhos.setPadding(0, 0, 0, pad);
+
+        atalhos.addView(icone("📍", "Por perto", () -> {
+            telaMapa = false;
+            montar();
+            Toast.makeText(this, "Lugares por perto logo abaixo.", Toast.LENGTH_SHORT).show();
+        }));
+        atalhos.addView(icone("🗺", "Mapa", () -> {
+            telaMapa = !telaMapa;
+            montar();
+        }));
+        atalhos.addView(icone("★", "Favoritos", this::mostrarFavoritos));
+        atalhos.addView(icone("🕘", "Hoje", this::mostrarHoje));
+        atalhos.addView(icone("🔎", "Fontes", this::mostrarFontesInfo));
+        atalhos.addView(icone("⚙", "Ajustes", this::abrirAjustes));
+
+        LinearLayout bloco = new LinearLayout(this);
+        bloco.setOrientation(LinearLayout.VERTICAL);
+        bloco.addView(topo);
+        bloco.addView(atalhos);
+        return bloco;
+    }
+
+    /** Atalho em ícone, com o nome pequeno embaixo. */
+    private View icone(String emoji, String nome, Runnable aoTocar) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(android.view.Gravity.CENTER);
+        item.setPadding((int) (6 * getResources().getDisplayMetrics().density), 4, 4, 4);
+        TextView e = new TextView(this);
+        e.setText(emoji);
+        e.setTextSize(20f);
+        e.setGravity(android.view.Gravity.CENTER);
+        TextView n = new TextView(this);
+        n.setText(nome);
+        n.setTextSize(10f);
+        n.setTextColor(getColor(R.color.textoSuave));
+        n.setGravity(android.view.Gravity.CENTER);
+        item.addView(e);
+        item.addView(n);
+        item.setClickable(true);
+        item.setBackgroundResource(android.R.drawable.list_selector_background);
+        item.setOnClickListener(v -> aoTocar.run());
+        return item;
+    }
+
+    private void mostrarFavoritos() {
+        java.util.List<Banco.Lugar> favs = Banco.de(this).favoritos();
+        if (favs.isEmpty()) {
+            Toast.makeText(this, "Nenhum favorito ainda. Abra um lugar e toque em Salvar.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] nomes = new String[favs.size()];
+        for (int i = 0; i < favs.size(); i++) nomes[i] = favs.get(i).titulo;
+        new AlertDialog.Builder(this)
+                .setTitle("Favoritos")
+                .setItems(nomes, (d, w) -> startActivity(LugarActivity.intentPara(this, favs.get(w).chave, false)))
+                .show();
+    }
+
+    private void mostrarHoje() {
+        java.util.List<String[]> hist = Banco.de(this).historico(20);
+        if (hist.isEmpty()) {
+            Toast.makeText(this, "Nenhum lugar visitado hoje ainda.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] nomes = new String[hist.size()];
+        for (int i = 0; i < hist.size(); i++) nomes[i] = hist.get(i)[2] == null ? "?" : hist.get(i)[2];
+        new AlertDialog.Builder(this)
+                .setTitle("Sua viagem")
+                .setItems(nomes, (d, w) -> startActivity(LugarActivity.intentPara(this, hist.get(w)[0], false)))
+                .show();
+    }
+
+    private void mostrarFontesInfo() {
+        new AlertDialog.Builder(this)
+                .setTitle("Fontes")
+                .setMessage("Wikipédia (história e resumo)\nWikidata (datas, fotos, pessoas e eventos)\n"
+                        + "OpenStreetMap (ruas, bairros e limites)\nWikimedia Commons (fotos)\n"
+                        + "IBGE (municípios)\n\nDepois: IPHAN, CONDEPHAAT, Swarm e Foursquare.")
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     /** Nome do lugar que está sendo mostrado: rua atual, senão bairro/cidade. */
