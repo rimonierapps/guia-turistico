@@ -44,6 +44,10 @@ public class ServicoGuia extends Service implements LocationListener {
     private static final long TEMPO_VARREDURA_MS = 20 * 60 * 1000L;
     /** Tempo entre dois avisos (evita bombardeio). */
     private static final long INTERVALO_AVISO_MS = 4 * 60 * 1000L;
+    /** Se a pessoa está a menos disso do lugar, considera que já está nele. */
+    private static final double DISTANCIA_DENTRO = 250;
+    /** enquanto ela continua por perto, esse lugar não é avisado de novo (2 h). */
+    private static final long DENTRO_MS = 2 * 60 * 60 * 1000L;
 
 
     static ServicoGuia ativo;
@@ -186,16 +190,31 @@ public class ServicoGuia extends Service implements LocationListener {
 
             // Avisa o primeiro que tenha fato concreto e que a pessoa ainda não viu,
             // dentro do raio (ou da tolerância, só para bairro/cidade).
+            // Se a pessoa está DENTRO de um lugar, ele não é avisado de novo.
             Banco.Lugar escolhido = null;
             Banco.Lugar alternativa = null;
+            Banco.Lugar dentro = null;
             for (Banco.Lugar l : perto) {
                 boolean noRaio = l.metros <= raio;
                 boolean panoramico = ("bairro".equals(l.kind) || "cidade".equals(l.kind));
                 if (!noRaio && !(panoramico && l.metros <= tolerancia)) continue;
                 if (!Coletor.temSubstancia(l)) continue;
+                if (l.metros < DISTANCIA_DENTRO && p.avisadoRecentemente(l.chave, DENTRO_MS)) {
+                    if (dentro == null) dentro = l;
+                    continue;
+                }
                 if (p.visitado(l.chave)) continue;
                 escolhido = l;
                 break;
+            }
+            // Já estou no lugar: o aviso fixo mostra onde estou, sem repetir o alerta
+            if (escolhido == null && dentro == null) {
+                for (Banco.Lugar l : perto) {
+                    if (l.metros < DISTANCIA_DENTRO && p.avisadoRecentemente(l.chave, DENTRO_MS)) {
+                        dentro = l;
+                        break;
+                    }
+                }
             }
             if (escolhido == null) {
                 for (Banco.Lugar l : perto) {
@@ -210,7 +229,9 @@ public class ServicoGuia extends Service implements LocationListener {
             if (escolhido != null && escolhido.metros <= raio) {
                 p.setLugarAberto(escolhido.chave);
             }
-            if (escolhido != null) {
+            if (dentro != null && escolhido == null) {
+                atualizarAviso("Você está em " + dentro.titulo + ". Toque para ver a história.");
+            } else if (escolhido != null) {
                 atualizarAviso("Perto de " + escolhido.titulo + " · " + distTexto(escolhido.metros));
             } else {
                 atualizarAviso("Guia ativo. Preparando a história aqui perto.");
@@ -226,9 +247,11 @@ public class ServicoGuia extends Service implements LocationListener {
                 // Não avisa duas ruas do mesmo endereço no mesmo minuto
                 boolean vizinho = escolhido.metros < raio * 0.45 && desdeLocal < 2 * 60 * 1000L;
                 long desde = System.currentTimeMillis() - p.ultimoAviso();
-                if (desde > INTERVALO_AVISO_MS && !(mesmaRegiao && vizinho)) {
+                if (desde > INTERVALO_AVISO_MS && !(mesmaRegiao && vizinho)
+                        && !p.avisadoRecentemente(escolhido.chave, DENTRO_MS)) {
                     p.setUltimoAviso(System.currentTimeMillis());
                     p.marcarVisitado(escolhido.chave);
+                    p.marcarAvisoDe(escolhido.chave);
                     p.setLugarAberto(escolhido.chave);
                     Avisos.avisarLugar(this, escolhido);
                     bd.registrarHistorico(escolhido.chave);

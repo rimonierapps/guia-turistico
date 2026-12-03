@@ -222,6 +222,17 @@ public class MainActivity extends Activity {
         linhaNome.addView(versaoApp);
         raiz.addView(linhaNome);
 
+        // Faixa explicando o estado da chave, para não restar dúvida
+        boolean ligadoAgora = prefs.guiaLigado() && ServicoGuia.estaRodando();
+        TextView faixa = new TextView(this);
+        faixa.setText(ligadoAgora
+                ? "● Guia LIGADO — acompanhando seu GPS"
+                : "● Guia DESLIGADO — toque no botão vermelho para ligar");
+        faixa.setTextSize(13f);
+        faixa.setTextColor(getColor(ligadoAgora ? R.color.verdeOk : R.color.vermelho));
+        faixa.setPadding(0, (int) (6 * getResources().getDisplayMetrics().density), 0, 0);
+        raiz.addView(faixa);
+
         Banco bd = Banco.de(this);
         long agora = System.currentTimeMillis();
         long varredura = prefs.ultimaVarredura();
@@ -237,13 +248,23 @@ public class MainActivity extends Activity {
 
         Location loc = minhaPosicao();
         if (loc != null) {
-            String onde = ondeEstou(loc);
+            final String onde = ondeEstou(loc);
+            final Banco.Lugar lugarAqui = lugarOndeEstou(loc);
             TextView ondeT = new TextView(this);
-            ondeT.setText("📍 Você está em: " + onde);
+            ondeT.setText("📍 Você está em: " + onde + (lugarAqui != null ? "  ›" : ""));
             ondeT.setTextSize(16f);
-            ondeT.setTextColor(getColor(R.color.textoClaro));
+            ondeT.setTextColor(getColor(R.color.dourado));
             ondeT.setPadding(0, pad, 0, 0);
+            ondeT.setClickable(true);
+            ondeT.setOnClickListener(v -> abrirOndeEstou(loc, onde));
             raiz.addView(ondeT);
+            TextView dica = new TextView(this);
+            dica.setText(lugarAqui != null
+                    ? "Toque no nome para ver os fatos deste lugar."
+                    : "Toque no nome para ver a história de onde você está.");
+            dica.setTextSize(11f);
+            dica.setTextColor(getColor(R.color.textoSuave));
+            raiz.addView(dica);
         } else {
             TextView sem = new TextView(this);
             sem.setText("📍 Sem posição do GPS ainda. Vá para uma área aberta.");
@@ -460,10 +481,7 @@ public class MainActivity extends Activity {
             montar();
             Toast.makeText(this, "Lugares por perto logo abaixo.", Toast.LENGTH_SHORT).show();
         }));
-        atalhos.addView(icone("🗺", "Mapa", () -> {
-            telaMapa = !telaMapa;
-            montar();
-        }));
+        atalhos.addView(icone("🗺", "Mapa", this::abrirMapaCheio));
         atalhos.addView(icone("★", "Favoritos", this::mostrarFavoritos));
         atalhos.addView(icone("🕘", "Hoje", this::mostrarHoje));
         atalhos.addView(icone("🔎", "Fontes", this::mostrarFontesInfo));
@@ -476,39 +494,173 @@ public class MainActivity extends Activity {
         return bloco;
     }
 
-    /** A primeira opção do topo: liga e desliga o GPS e todo o consumo do app. */
+    /**
+     * Mapa em tela cheia: mantém só os atalhos do topo e o menu do Android
+     * embaixo; o mapa ocupa tudo o que sobra. Tocar em qualquer ponto escolhe
+     * o lugar daquele lugar (ponto de interesse mais próximo daquele toque).
+     */
+    private void abrirMapaCheio() {
+        LinearLayout raiz = new LinearLayout(this);
+        raiz.setOrientation(LinearLayout.VERTICAL);
+        raiz.setBackgroundColor(getColor(R.color.fundoEscuro));
+        int pad = (int) (8 * getResources().getDisplayMetrics().density);
+        raiz.setPadding(pad, pad, pad, 0);
+
+        // Topo enxuto: voltar + versão
+        LinearLayout topo = new LinearLayout(this);
+        topo.setOrientation(LinearLayout.HORIZONTAL);
+        topo.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        Button voltar = new Button(this);
+        voltar.setText("‹ Voltar");
+        voltar.setOnClickListener(v -> montar());
+        topo.addView(voltar);
+        TextView titulo = new TextView(this);
+        titulo.setText("  Mapa · toque em qualquer ponto");
+        titulo.setTextSize(14f);
+        titulo.setTextColor(getColor(R.color.textoSuave));
+        topo.addView(titulo);
+        TextView versao = new TextView(this);
+        versao.setText("  " + Prefs.versao(this));
+        versao.setTextSize(11f);
+        versao.setTextColor(getColor(R.color.dourado));
+        topo.addView(versao);
+        raiz.addView(topo);
+
+        MapView mapa = new MapView(this);
+        mapa.setTileSource(TileSourceFactory.MAPNIK);
+        mapa.setMultiTouchControls(true);
+        Location loc = minhaPosicao();
+        GeoPoint eu = loc != null ? new GeoPoint(loc.getLatitude(), loc.getLongitude())
+                : new GeoPoint(-23.5614, -46.6559);
+        mapa.getController().setZoom(loc != null ? 16.0 : 13.0);
+        mapa.getController().setCenter(eu);
+        Marker mEu = new Marker(mapa);
+        mEu.setPosition(eu);
+        mEu.setTitle("Você");
+        mEu.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+        mapa.getOverlays().add(mEu);
+
+        Banco bd = Banco.de(this);
+        if (loc != null) {
+            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 60)) {
+                Marker m = new Marker(mapa);
+                m.setPosition(new GeoPoint(l.lat, l.lon));
+                m.setTitle(l.titulo);
+                m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
+                m.setOnMarkerClickListener((mm, mp) -> {
+                    startActivity(LugarActivity.intentPara(this, l.chave, false));
+                    return true;
+                });
+                mapa.getOverlays().add(m);
+            }
+        }
+
+        // Tocar em qualquer lugar do mapa: procura o ponto de interesse mais perto,
+        // ou usa a minha localização se não houver nada.
+        mapa.getOverlays().add(new org.osmdroid.views.overlay.MapEventsOverlay(
+                new org.osmdroid.events.MapEventsReceiver() {
+                    @Override
+                    public boolean singleTapConfirmedHelper(GeoPoint p) {
+                        escolherPonto(p, loc, bd);
+                        return true;
+                    }
+
+                    @Override
+                    public boolean longPressHelper(GeoPoint p) {
+                        escolherPonto(p, loc, bd);
+                        return true;
+                    }
+                }));
+
+        raiz.addView(mapa, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Rodapé: a distância do raio atual, em botão grande
+        Button raio = new Button(this);
+        raio.setText("Raio: " + Prefs.textoRaio(prefs.raio()) + " · toque para trocar");
+        raio.setOnClickListener(v -> escolherNumero("Raio do aviso", prefs.raio(), Prefs.RAIOS, r -> {
+            prefs.setRaio(r);
+            abrirMapaCheio();
+        }));
+        raiz.addView(raio);
+
+        setContentView(raiz);
+    }
+
+    /** Toque no mapa: abre o ponto de interesse mais próximo dali. */
+    private void escolherPonto(GeoPoint p, Location eu, Banco bd) {
+        Banco.Lugar achado = null;
+        for (Banco.Lugar l : bd.proximos(p.getLatitude(), p.getLongitude(), 500, 20)) {
+            if (Coletor.temSubstancia(l)) {
+                achado = l;
+                break;
+            }
+        }
+        if (achado == null) {
+            for (Banco.Lugar l : bd.proximos(p.getLatitude(), p.getLongitude(), 2000, 20)) {
+                achado = l;
+                break;
+            }
+        }
+        if (achado == null && eu != null) {
+            achado = lugarOndeEstou(eu);
+        }
+        if (achado != null) {
+            startActivity(LugarActivity.intentPara(this, achado.chave, false));
+        } else {
+            // delega para a tela do lugar criar o ponto naquela coordenada
+            startActivity(LugarActivity.intentParaCoordenada(this, p.getLatitude(), p.getLongitude()));
+        }
+    }
+
+    /**
+     * A primeira opção do topo: liga e desliga o GPS e todo o consumo do app.
+     * Bem evidente: LIGADO fica verde ("Ligado"), DESLIGADO fica vermelho
+     * ("Desligado"), em botão do tamanho dos outros atalhos.
+     */
     private View botaoLigaDesliga() {
         final boolean ligado = prefs.guiaLigado() && ServicoGuia.estaRodando();
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(android.view.Gravity.CENTER);
-        item.setPadding((int) (10 * getResources().getDisplayMetrics().density), 4, 8, 4);
+        int pad = (int) (8 * getResources().getDisplayMetrics().density);
+        item.setPadding(pad, pad, pad, pad);
+
+        // Fundo colorido compacto, para o estado saltar aos olhos
+        android.graphics.drawable.GradientDrawable fundo = new android.graphics.drawable.GradientDrawable();
+        fundo.setCornerRadius(14 * getResources().getDisplayMetrics().density);
+        fundo.setColor(ligado ? getColor(R.color.verdeOk) : getColor(R.color.vermelho));
+        item.setBackground(fundo);
+
         TextView e = new TextView(this);
-        e.setText(ligado ? "⏸" : "▶");
+        e.setText(ligado ? "⏹" : "▶");
         e.setTextSize(22f);
-        e.setTextColor(ligado ? getColor(R.color.vermelho) : getColor(R.color.verdeOk));
+        e.setTextColor(getColor(R.color.textoClaro));
         e.setGravity(android.view.Gravity.CENTER);
-        TextView n = new TextView(this);
-        n.setText(ligado ? "Desligar" : "Ligar");
-        n.setTextSize(11f);
-        n.setTextColor(ligado ? getColor(R.color.textoClaro) : getColor(R.color.verdeOk));
-        n.setGravity(android.view.Gravity.CENTER);
         item.addView(e);
+
+        TextView n = new TextView(this);
+        n.setText(ligado ? "Ligado" : "Desligado");
+        n.setTextSize(12f);
+        n.setTextColor(getColor(R.color.textoClaro));
+        n.setTypeface(null, android.graphics.Typeface.BOLD);
+        n.setGravity(android.view.Gravity.CENTER);
         item.addView(n);
+
         item.setClickable(true);
-        item.setBackgroundResource(android.R.drawable.list_selector_background);
         item.setOnClickListener(v -> {
             if (prefs.guiaLigado() && ServicoGuia.estaRodando()) {
                 prefs.setGuiaLigado(false);
                 prefs.setSegundoPlano(false);
                 ServicoGuia.parar(this);
-                Toast.makeText(this, "Guia desligado: GPS parado e sem consumo em segundo plano.",
+                Toast.makeText(this, "Desligado: GPS parado, sem consumo em segundo plano.",
                         Toast.LENGTH_LONG).show();
             } else {
                 prefs.setGuiaLigado(true);
                 prefs.setSegundoPlano(true);
                 ServicoGuia.iniciar(this);
-                Toast.makeText(this, "Guia ligado.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Ligado: guiando e preparando a história por perto.",
+                        Toast.LENGTH_LONG).show();
             }
             montar();
         });
@@ -693,6 +845,29 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /** Lugar mais próximo com história (para o "Você está em" ficar clicável). */
+    private Banco.Lugar lugarOndeEstou(Location loc) {
+        Banco bd = Banco.de(this);
+        for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), 500, 20)) {
+            if (Coletor.temSubstancia(l) && !"cidade".equals(l.kind)) return l;
+        }
+        return null;
+    }
+
+    /** Toque em "Você está em": abre o lugar mais próximo, ou busca o nome dito. */
+    private void abrirOndeEstou(Location loc, String onde) {
+        Banco.Lugar l = lugarOndeEstou(loc);
+        if (l != null) {
+            startActivity(LugarActivity.intentPara(this, l.chave, false));
+            return;
+        }
+        // Sem lugar guardado: pesquisa pelo nome do bairro/cidade que está na tela
+        String nome = onde;
+        int virgula = nome.indexOf(',');
+        if (virgula > 0) nome = nome.substring(0, virgula);
+        if (nome != null && !nome.trim().isEmpty()) pesquisarNome(nome.trim());
+    }
+
     /** Onde estou: nome do bairro e cidade guardados da última varredura. */
     private String ondeEstou(Location loc) {
         Banco bd = Banco.de(this);
@@ -838,18 +1013,18 @@ public class MainActivity extends Activity {
         ll.addView(tRaio);
 
         Button raioB = new Button(this);
-        raioB.setText("Avisar dentro de " + prefs.raio() + " m");
-        raioB.setOnClickListener(v -> escolherNumero("Raio do aviso (metros)", prefs.raio(),
-                new int[]{300, 500, 800, 1000}, r -> {
+        raioB.setText("Avisar dentro de " + Prefs.textoRaio(prefs.raio()));
+        raioB.setOnClickListener(v -> escolherNumero("Raio do aviso", prefs.raio(),
+                Prefs.RAIOS, r -> {
                     prefs.setRaio(r);
                     abrirAjustes();
                 }));
         ll.addView(raioB);
 
         Button tolB = new Button(this);
-        tolB.setText("Tolerância para bairros: " + prefs.tolerancia() + " m");
-        tolB.setOnClickListener(v -> escolherNumero("Tolerância (metros)", prefs.tolerancia(),
-                new int[]{1000, 3000, 5000}, r -> {
+        tolB.setText("Tolerância para bairros: " + Prefs.textoRaio(prefs.tolerancia()));
+        tolB.setOnClickListener(v -> escolherNumero("Tolerância para bairro e cidade", prefs.tolerancia(),
+                new int[]{1000, 3000, 5000, 10000, 20000, 30000, 50000}, r -> {
                     prefs.setTolerancia(r);
                     abrirAjustes();
                 }));
@@ -931,7 +1106,7 @@ public class MainActivity extends Activity {
     private void escolherNumero(String titulo, int atual, int[] opcoes, Escolha aoEscolher) {
         String[] nomes = new String[opcoes.length];
         for (int i = 0; i < opcoes.length; i++) {
-            nomes[i] = opcoes[i] + " m" + (opcoes[i] == atual ? "  (atual)" : "");
+            nomes[i] = Prefs.textoRaio(opcoes[i]) + (opcoes[i] == atual ? "  (atual)" : "");
         }
         new AlertDialog.Builder(this)
                 .setTitle(titulo)

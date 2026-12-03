@@ -144,6 +144,21 @@ public final class Prefs {
         sp.edit().putBoolean("avisar_favoritos", b).apply();
     }
 
+    /** Quando este lugar avisou por último (para não repetir enquanto a pessoa está nele). */
+    public long ultimoAvisoDe(String chave) {
+        return sp.getLong("aviso_em:" + chave, 0);
+    }
+
+    public void marcarAvisoDe(String chave) {
+        sp.edit().putLong("aviso_em:" + chave, System.currentTimeMillis()).apply();
+    }
+
+    /** Se o lugar já avisou há menos de X e a pessoa continua por perto, não repete. */
+    public boolean avisadoRecentemente(String chave, long limiteMs) {
+        long t = ultimoAvisoDe(chave);
+        return t > 0 && System.currentTimeMillis() - t < limiteMs;
+    }
+
     public boolean visitado(String chave) {
         return sp.getBoolean("visitado:" + chave, false);
     }
@@ -190,13 +205,25 @@ public final class Prefs {
     }
 
     // ---- Raio e tolerância ----
-    /** Raio principal (m). Perto disso, avisa. */
+    /** Opções de raio, de 100 m a 50 km. */
+    public static final int[] RAIOS = {
+            100, 200, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000, 50000
+    };
+
+    /** Raio principal (m). Dentro dele, o app avisa o lugar. Padrão: 1 km. */
     public int raio() {
-        return sp.getInt("raio", 500);
+        return sp.getInt("raio", 1000);
     }
 
     public void setRaio(int r) {
-        sp.edit().putInt("raio", Math.max(300, Math.min(3000, r))).apply();
+        sp.edit().putInt("raio", Math.max(100, Math.min(50000, r))).apply();
+    }
+
+    /** Texto do raio: metro até 1 km, depois em quilômetros. */
+    public static String textoRaio(int r) {
+        if (r < 1000) return r + " m";
+        if (r % 1000 == 0) return (r / 1000) + " km";
+        return String.format(java.util.Locale.US, "%.1f km", r / 1000.0);
     }
 
     /** Tolerância (m): bairros e pontos importantes aparecem mais longe. */

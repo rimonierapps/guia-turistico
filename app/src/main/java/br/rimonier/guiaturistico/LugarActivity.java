@@ -67,6 +67,15 @@ public class LugarActivity extends Activity {
         }
     };
 
+    /** Abre a tela já procurando o lugar de uma coordenada (toque no mapa). */
+    static Intent intentParaCoordenada(Context c, double lat, double lon) {
+        Intent i = new Intent(c, LugarActivity.class);
+        i.putExtra("lat", lat);
+        i.putExtra("lon", lon);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return i;
+    }
+
     static Intent intentPara(Context c, String chave, boolean telaCheia) {
         Intent i = new Intent(c, LugarActivity.class);
         i.putExtra("chave", chave);
@@ -80,7 +89,11 @@ public class LugarActivity extends Activity {
         super.onCreate(b);
         Configuration.getInstance().setUserAgentValue(getPackageName());
         String chave = getIntent().getStringExtra("chave");
-        carregar(chave);
+        if (chave == null && getIntent().hasExtra("lat")) {
+            pesquisarLocal(getIntent().getDoubleExtra("lat", 0), getIntent().getDoubleExtra("lon", 0));
+        } else {
+            carregar(chave);
+        }
         IntentFilter f = new IntentFilter("br.rimonier.guiaturistico.LUGAR");
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receptor, f, Context.RECEIVER_NOT_EXPORTED);
@@ -533,7 +546,7 @@ public class LugarActivity extends Activity {
 
     /** Abre o Telegram no Hermes com o pedido pronto (se o bot aceitar link com texto). */
     private void abrirTelegramHermes(String pedido) {
-        String url = "https://t.me/rimon_bot?text=" + Uri.encode(pedido);
+        String url = "https://t.me/rimonier_bot?text=" + Uri.encode(pedido);
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (Exception e) {
@@ -554,8 +567,10 @@ public class LugarActivity extends Activity {
         lp.setMargins(0, 0, 0, (int) dp(8));
         card.setLayoutParams(lp);
 
-        TextView frase = texto(f.frase, 16f, getColor(R.color.textoClaro));
-        frase.setLineSpacing(dp(3), 1f);
+        // Card maior: o fato aparece inteiro (parágrafo completo), sem cortar.
+        TextView frase = texto(f.frase, 15f, getColor(R.color.textoClaro));
+        frase.setLineSpacing(dp(5), 1.05f);
+        frase.setPadding(0, (int) dp(2), 0, (int) dp(2));
         card.addView(frase);
 
         LinearLayout rodape = new LinearLayout(this);
@@ -651,8 +666,12 @@ public class LugarActivity extends Activity {
             m.setPosition(new GeoPoint(lugar.lat, lugar.lon));
             m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
             mapa.getOverlays().add(m);
-            ll.addView(mapa, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(160)));
+            // Mapa ocupa a largura toda da tela (encostado nas bordas)
+            ll.setPadding((int) dp(18), (int) dp(4), (int) dp(18), (int) dp(30));
+            LinearLayout.LayoutParams lpMapa = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(260));
+            lpMapa.setMargins(-(int) dp(18), (int) dp(6), -(int) dp(18), (int) dp(6));
+            ll.addView(mapa, lpMapa);
             // Tocar em qualquer ponto do mapa pesquisa esse lugar: abre os fatos do
             // ponto de interesse mais próximo dali, ou cria o lugar na hora.
             mapa.getOverlays().add(new org.osmdroid.views.overlay.MapEventsOverlay(
@@ -680,7 +699,7 @@ public class LugarActivity extends Activity {
             rot.setAllCaps(true);
             rot.setPadding(0, (int) dp(18), 0, (int) dp(6));
             ll.addView(rot);
-            int max = Math.min(6, fatos.size());
+            int max = Math.min(10, fatos.size());
             for (int i = 0; i < max; i++) {
                 ll.addView(cardFato(fatos.get(i), i == 0));
             }
