@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
     private boolean telaMapa;
     private boolean editandoCampo;
     private String rascunhoNome = "";
+    private EditText campoAtual;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable atualizar = new Runnable() {
         @Override
@@ -348,11 +349,45 @@ public class MainActivity extends Activity {
                     mapa.getOverlays().add(m);
                 }
             }
-            LinearLayout au = new LinearLayout(this);
-            au.setOrientation(LinearLayout.VERTICAL);
+            // Toque no mapa da tela principal: mesma regra do mapa cheio —
+            // abre o ponto de interesse daquele ponto imediatamente.
+            mapa.getOverlays().add(new org.osmdroid.views.overlay.MapEventsOverlay(
+                    new org.osmdroid.events.MapEventsReceiver() {
+                        @Override
+                        public boolean singleTapConfirmedHelper(GeoPoint p) {
+                            escolherPonto(p, loc, bd);
+                            return true;
+                        }
+
+                        @Override
+                        public boolean longPressHelper(GeoPoint p) {
+                            escolherPonto(p, loc, bd);
+                            return true;
+                        }
+                    }));
             raiz.addView(mapa, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     (int) (360 * getResources().getDisplayMetrics().density)));
+            mapa.addMapListener(new org.osmdroid.events.MapListener() {
+                @Override
+                public boolean onScroll(org.osmdroid.events.ScrollEvent event) {
+                    mostrarLugarDoCentro(mapa);
+                    return false;
+                }
+
+                @Override
+                public boolean onZoom(org.osmdroid.events.ZoomEvent event) {
+                    mostrarLugarDoCentro(mapa);
+                    return false;
+                }
+            });
+            if (loc == null) {
+                TextView avisoMapa = new TextView(this);
+                avisoMapa.setText("Sem GPS ainda: toque no mapa para escolher um ponto aí.");
+                avisoMapa.setTextSize(11f);
+                avisoMapa.setTextColor(getColor(R.color.textoSuave));
+                raiz.addView(avisoMapa);
+            }
         }
 
         // Por perto
@@ -445,6 +480,7 @@ public class MainActivity extends Activity {
         campo.setHint("Rua, bairro, cidade ou país");
         campo.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                 | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        campoAtual = campo;
         campo.setText(editandoCampo ? rascunhoNome : nomeNoTopo());
         campo.setOnFocusChangeListener((v, foco) -> {
             editandoCampo = foco;
@@ -599,6 +635,34 @@ public class MainActivity extends Activity {
         setContentView(raiz);
     }
 
+    /** Topo enquanto o mapa é arrastado: prévia do lugar que está no centro. */
+    private void mostrarLugarDoCentro(MapView mapa) {
+        try {
+            GeoPoint c = (GeoPoint) mapa.getMapCenter();
+            rascunhoNome = nomeProvisorio(c.getLatitude(), c.getLongitude());
+            EditText campo = campoAtual;
+            if (campo != null) {
+                campo.setText(rascunhoNome);
+            }
+        } catch (Exception e) {
+            Log.d("centro do mapa: " + e);
+        }
+    }
+
+    /** Nome do lugar sem internet: bairro/cidade já guardados. */
+    private String nomeProvisorio(double lat, double lon) {
+        Banco bd = Banco.de(this);
+        String bairro = null, cidade = null;
+        for (Banco.Lugar l : bd.proximos(lat, lon, 50000, 200)) {
+            if ("cidade".equals(l.kind) && cidade == null) cidade = l.titulo;
+            if ("bairro".equals(l.kind) && bairro == null) bairro = Fontes.limparNome(l.titulo);
+        }
+        if (bairro != null && cidade != null) return bairro + ", " + cidade;
+        if (bairro != null) return bairro;
+        if (cidade != null) return cidade;
+        return String.format(java.util.Locale.US, "%.4f, %.4f", lat, lon);
+    }
+
     /** Toque no mapa: abre o ponto de interesse mais próximo dali. */
     private void escolherPonto(GeoPoint p, Location eu, Banco bd) {
         Banco.Lugar achado = null;
@@ -617,10 +681,11 @@ public class MainActivity extends Activity {
         if (achado == null && eu != null) {
             achado = lugarOndeEstou(eu);
         }
+        Toast.makeText(this, "🔎 Pesquisando este ponto…", Toast.LENGTH_SHORT).show();
         if (achado != null) {
             startActivity(LugarActivity.intentPara(this, achado.chave, false));
         } else {
-            // delega para a tela do lugar criar o ponto naquela coordenada
+            // A tela do lugar cria o ponto naquela coordenada e pesquisa em segundo plano
             startActivity(LugarActivity.intentParaCoordenada(this, p.getLatitude(), p.getLongitude()));
         }
     }

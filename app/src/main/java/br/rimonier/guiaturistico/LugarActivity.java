@@ -110,11 +110,12 @@ public class LugarActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Configuration.getInstance().setUserAgentValue(getPackageName());
-        String chave = getIntent().getStringExtra("chave");
-        if (chave == null && getIntent().hasExtra("lat")) {
-            pesquisarLocal(getIntent().getDoubleExtra("lat", 0), getIntent().getDoubleExtra("lon", 0));
+        if (getIntent().hasExtra("lat") && getIntent().getDoubleExtra("lat", 0) != 0) {
+            // Toque no mapa: mostra o ponto na hora (sem esperar pesquisa) e
+            // já dispara a descoberta do lugar ali em segundo plano.
+            mostrarPontoRapido(getIntent().getDoubleExtra("lat", 0), getIntent().getDoubleExtra("lon", 0));
         } else {
-            carregar(chave);
+            carregar(getIntent().getStringExtra("chave"));
         }
         IntentFilter f = new IntentFilter("br.rimonier.guiaturistico.LUGAR");
         if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -275,9 +276,25 @@ public class LugarActivity extends Activity {
      * não houver, cria o lugar naquela coordenada e busca a história.
      */
     private void pesquisarLocal(final double lat, final double lon) {
-        Toast.makeText(this, "Procurando o que há neste ponto…", Toast.LENGTH_SHORT).show();
+        final Banco bd = Banco.de(this);
+        // 1) Já está guardado no celular? Abre na hora (funciona sem internet).
+        Banco.Lugar guardado = null;
+        for (Banco.Lugar l : bd.proximos(lat, lon, 400, 10)) {
+            if (Coletor.temSubstancia(l) && !l.chave.startsWith("mapa:")) {
+                guardado = l;
+                break;
+            }
+        }
+        if (guardado != null) {
+            final Banco.Lugar g = guardado;
+            h.post(() -> {
+                Toast.makeText(this, "Encontrado aqui: " + g.titulo, Toast.LENGTH_SHORT).show();
+                carregar(g.chave);
+            });
+            return;
+        }
+        Toast.makeText(this, "🔎 Pesquisando este ponto…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            Banco bd = Banco.de(this);
             Banco.Lugar escolhido = null;
             String chave = null;
 
@@ -331,10 +348,11 @@ public class LugarActivity extends Activity {
                 if (fim == null) {
                     Toast.makeText(this, "Não encontrei informação neste ponto.", Toast.LENGTH_SHORT).show();
                 } else {
+                    fixo = true;
                     carregar(fim.chave);
                 }
             });
-        }, "mapa-toque").start();
+        }, "pesquisa-ponto").start();
     }
 
     /** Pesquisa pelo nome digitado no topo e troca a tela para o resultado. */
@@ -469,6 +487,69 @@ public class LugarActivity extends Activity {
         hermes.setOnClickListener(v -> pedirProfundidade());
         barra.addView(hermes);
         return barra;
+    }
+
+    /**
+     * Mostra um ponto escolhido no mapa imediatamente: preenche o que eu já sei
+     * (nome do bairro/cidade daqui do celular, sem internet), abre a tela e deixa
+     * o resto (fatos, foto) carregando em segundo plano.
+     */
+    private void mostrarPontoRapido(final double lat, final double lon) {
+        final Banco bd = Banco.de(this);
+        final Prefs p = Prefs.de(this);
+        fixo = true;
+
+        // Nome provisório: coordenada + bairro/cidade que já está guardado
+        Banco.Lugar rascunho = new Banco.Lugar();
+        rascunho.chave = "mapa:" + Math.round(lat * 10000) + ":" + Math.round(lon * 10000);
+        rascunho.kind = "atracao";
+        rascunho.titulo = nomeProvisorio(lat, lon);
+        rascunho.lat = lat;
+        rascunho.lon = lon;
+        rascunho.forca = 5.0;
+        bd.salvarBase(rascunho);
+        Banco.Lugar salvo = bd.porChave(rascunho.chave);
+        if (salvo != null) {
+            lugar = salvo;
+            bd.registrarHistorico(salvo.chave);
+            p.setLugarAberto(salvo.chave);
+            desenhar();
+            // Sinaliza no topo que está pesquisando
+            Toast.makeText(this, "🔎 Pesquisando este ponto…", Toast.LENGTH_SHORT).show();
+        }
+
+        new Thread(() -> {
+            // 1º: o lugar que contém o ponto (bairro, cidade) — rápido e já conhecido
+            try {
+                java.util.Map<String, Fontes.Disp> ex = Fontes.buscarLugarConteiner(lat, lon);
+                Fontes.Disp bairro = ex.get("bairro");
+                Fontes.Disp cidade = ex.get("cidade");
+                Fontes.Disp alvo = bairro != null ? bairro : cidade;
+                if (alvo != null) {
+                    bd.atualizarCampo(rascunho.chave, "titulo", alvo.kind.equals("bairro")
+                            ? alvo.name : alvo.name);
+                    bd.atualizarCampo(rascunho.chave, "kind", alvo.kind);
+                }
+                h.post(this::desenhar);
+            } catch (Exception e) {
+                Log.d("ponto rapido bairro: " + e);
+            }
+            // 2º: o ponto de interesse mais próximo dali
+            pesquisarLocal(lat, lon);
+        }, "ponto-rapido").start();
+    }
+
+    /** Nome antes de qualquer pesquisa: bairro/cidade já guardado no celular. */
+    private String nomeProvisorio(double lat, double lon) {
+        Banco bd = Banco.de(this);
+        String bairro = null, cidade = null;
+        for (Banco.Lugar l : bd.proximos(lat, lon, 50000, 200)) {
+            if ("cidade".equals(l.kind) && cidade == null) cidade = l.titulo;
+            if ("bairro".equals(l.kind) && bairro == null) bairro = Fontes.limparNome(l.titulo);
+        }
+        if (bairro != null) return bairro;
+        if (cidade != null) return cidade;
+        return String.format(java.util.Locale.US, "%.4f, %.4f", lat, lon);
     }
 
     /** Volta a acompanhar o GPS: abre o lugar que está por perto agora. */
