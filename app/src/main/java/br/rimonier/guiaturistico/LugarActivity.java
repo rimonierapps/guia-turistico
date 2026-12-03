@@ -56,16 +56,38 @@ public class LugarActivity extends Activity {
     private boolean carregando;
     private boolean completoPedido;
     private boolean mostrarTudo;
+    /** true = esta tela foi escolhida pelo usuário e não deve ser trocada pelo GPS. */
+    private boolean fixo;
 
     private final BroadcastReceiver receptor = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
+            // Se o usuário escolheu um ponto (mapa, busca, "por perto"), o GPS
+            // NÃO troca a tela por baixo dele. Só volta no botão "Voltar ao GPS".
+            if (fixo) {
+                mostrarFaixa("📌 Ponto escolhido por você · toque em 'Voltar ao GPS' para acompanhar o GPS");
+                return;
+            }
             String chave = Prefs.de(LugarActivity.this).chaveLugarAberto();
             if (chave != null && (lugar == null || !chave.equals(lugar.chave))) {
-                carregar(chave);
+                carregarAutomatico(chave);
             }
         }
     };
+
+    /** Carrega um lugar vindo do GPS (tela passa a acompanhar o GPS). */
+    private void carregarAutomatico(String chave) {
+        Banco bd = Banco.de(this);
+        Banco.Lugar novo = bd.porChave(chave);
+        if (novo == null) return;
+        lugar = novo;
+        fixo = false;
+        completoPedido = true;
+        Prefs.de(this).setLugarAberto(novo.chave);
+        bd.registrarHistorico(novo.chave);
+        desenhar();
+        completar();
+    }
 
     /** Abre a tela já procurando o lugar de uma coordenada (toque no mapa). */
     static Intent intentParaCoordenada(Context c, double lat, double lon) {
@@ -127,7 +149,11 @@ public class LugarActivity extends Activity {
             finish();
             return;
         }
+        // O ponto que o usuário escolheu fica na tela até ele mandar voltar ao GPS
+        fixo = !getIntent().getBooleanExtra("auto", false);
         Prefs.de(this).setLugarAberto(lugar.chave);
+        // Reserva offline: o que foi aberto entra em "últimos vistos"
+        bd.registrarHistorico(lugar.chave);
         desenhar();
         // A história completa já começa a ser baixada sozinha: quem abriu vê os
         // fatos na hora e o resto logo depois, sem precisar tocar em nada.
@@ -417,6 +443,14 @@ public class LugarActivity extends Activity {
         barra.setOrientation(LinearLayout.HORIZONTAL);
         barra.setPadding(0, (int) dp(4), 0, (int) dp(10));
 
+        // Botão para reacoplar ao GPS (só quando o ponto foi escolhido pelo usuário)
+        Button refazer = new Button(this);
+        refazer.setText(fixo ? "🎯 Voltar ao GPS" : "📡 Acompanhando GPS");
+        refazer.setTextSize(13f);
+        refazer.setTextColor(fixo ? getColor(R.color.textoClaro) : getColor(R.color.verdeOk));
+        refazer.setOnClickListener(v -> voltarAoGps());
+        barra.addView(refazer);
+
         Button locais = new Button(this);
         locais.setText("📍 Por perto");
         locais.setTextSize(13f);
@@ -435,6 +469,46 @@ public class LugarActivity extends Activity {
         hermes.setOnClickListener(v -> pedirProfundidade());
         barra.addView(hermes);
         return barra;
+    }
+
+    /** Volta a acompanhar o GPS: abre o lugar que está por perto agora. */
+    private void voltarAoGps() {
+        Prefs p = Prefs.de(this);
+        String chave = p.chaveLugarAberto();
+        Banco.Lugar perto = null;
+        if (chave != null) perto = Banco.de(this).porChave(chave);
+        if (perto == null) {
+            // procura pelo GPS
+            android.location.LocationManager lm =
+                    (android.location.LocationManager) getSystemService(android.content.Context.LOCATION_SERVICE);
+            android.location.Location loc = null;
+            try {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(this,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    loc = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
+                    if (loc == null) loc = lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER);
+                }
+            } catch (Exception ignored) {
+            }
+            if (loc != null) {
+                for (Banco.Lugar l : Banco.de(this).proximos(loc.getLatitude(), loc.getLongitude(), p.raio(), 20)) {
+                    if (Coletor.temSubstancia(l)) {
+                        perto = l;
+                        break;
+                    }
+                }
+            }
+        }
+        if (perto == null) {
+            Toast.makeText(this, "Ainda sem posição do GPS.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        carregarAutomatico(perto.chave);
+    }
+
+    /** Faixa curta explicando o modo (sem trocar de tela). */
+    private void mostrarFaixa(String texto) {
+        Toast.makeText(this, texto, Toast.LENGTH_SHORT).show();
     }
 
     /** Lista curta dos lugares mais próximos, para pular de ponto em ponto. */
@@ -456,7 +530,10 @@ public class LugarActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Por perto (" + ServicoGuia.distTexto(1).replace("a ", "") + ")")
-                .setItems(nomes.toArray(new String[0]), (d, w) -> carregar(validos.get(w).chave))
+                .setItems(nomes.toArray(new String[0]), (d, w) -> {
+                    fixo = true;
+                    carregar(validos.get(w).chave);
+                })
                 .show();
     }
 

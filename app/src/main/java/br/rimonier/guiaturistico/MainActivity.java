@@ -395,18 +395,30 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Histórico do dia
-        List<String[]> hist = bd.historico(8);
+        // Últimos vistos, no rodapé: vale para GPS, busca e mapa, e serve de
+        // reserva quando estiver sem internet.
+        List<String[]> hist = bd.historico(30);
         if (!hist.isEmpty()) {
             TextView tH = new TextView(this);
-            tH.setText("Sua viagem de hoje");
+            tH.setText("Últimos vistos");
             tH.setTextSize(18f);
             tH.setTextColor(getColor(R.color.textoClaro));
             tH.setPadding(0, pad, 0, 0);
             raiz.addView(tH);
+            TextView dicaHist = new TextView(this);
+            dicaHist.setText("Tudo o que você abriu fica guardado — funciona sem internet.");
+            dicaHist.setTextSize(11f);
+            dicaHist.setTextColor(getColor(R.color.textoSuave));
+            raiz.addView(dicaHist);
+            int n = 0;
             for (String[] x : hist) {
                 if (x[2] == null) continue;
-                raiz.addView(cartao(x[2], quando(Long.parseLong(x[1])), null));
+                if (n++ >= 8) break;
+                raiz.addView(cartao(x[2], quando(Long.parseLong(x[1])), () -> {
+                    Intent i = LugarActivity.intentPara(this, x[0], false);
+                    i.putExtra("auto", false);
+                    startActivity(i);
+                }));
             }
         }
 
@@ -483,7 +495,7 @@ public class MainActivity extends Activity {
         }));
         atalhos.addView(icone("🗺", "Mapa", this::abrirMapaCheio));
         atalhos.addView(icone("★", "Favoritos", this::mostrarFavoritos));
-        atalhos.addView(icone("🕘", "Hoje", this::mostrarHoje));
+        atalhos.addView(icone("🕘", "Vistos", this::mostrarHoje));
         atalhos.addView(icone("🔎", "Fontes", this::mostrarFontesInfo));
         atalhos.addView(icone("⚙", "Ajustes", this::abrirAjustes));
 
@@ -713,8 +725,12 @@ public class MainActivity extends Activity {
         String[] nomes = new String[hist.size()];
         for (int i = 0; i < hist.size(); i++) nomes[i] = hist.get(i)[2] == null ? "?" : hist.get(i)[2];
         new AlertDialog.Builder(this)
-                .setTitle("Sua viagem")
-                .setItems(nomes, (d, w) -> startActivity(LugarActivity.intentPara(this, hist.get(w)[0], false)))
+                .setTitle("Últimos vistos")
+                .setItems(nomes, (d, w) -> {
+                    Intent i = LugarActivity.intentPara(this, hist.get(w)[0], false);
+                    i.putExtra("auto", false);
+                    startActivity(i);
+                })
                 .show();
     }
 
