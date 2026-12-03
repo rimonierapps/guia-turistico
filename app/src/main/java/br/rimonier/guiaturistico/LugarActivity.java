@@ -53,6 +53,8 @@ public class LugarActivity extends Activity {
     private int modo;
     private MapView mapa;
     private boolean carregando;
+    private boolean completoPedido;
+    private boolean mostrarTudo;
 
     private final BroadcastReceiver receptor = new BroadcastReceiver() {
         @Override
@@ -113,6 +115,9 @@ public class LugarActivity extends Activity {
         }
         Prefs.de(this).setLugarAberto(lugar.chave);
         desenhar();
+        // A história completa já começa a ser baixada sozinha: quem abriu vê os
+        // fatos na hora e o resto logo depois, sem precisar tocar em nada.
+        completoPedido = true;
         completar();
     }
 
@@ -317,6 +322,150 @@ public class LugarActivity extends Activity {
         return null;
     }
 
+    /** Aba de atalhos no topo do conteúdo. */
+    private View abaAtalhos() {
+        LinearLayout barra = new LinearLayout(this);
+        barra.setOrientation(LinearLayout.HORIZONTAL);
+        barra.setPadding(0, (int) dp(4), 0, (int) dp(10));
+
+        Button locais = new Button(this);
+        locais.setText("📍 Por perto");
+        locais.setTextSize(13f);
+        locais.setOnClickListener(v -> mostrarProximos());
+        barra.addView(locais);
+
+        Button fontes = new Button(this);
+        fontes.setText("🔎 Fontes");
+        fontes.setTextSize(13f);
+        fontes.setOnClickListener(v -> mostrarFontes());
+        barra.addView(fontes);
+
+        Button hermes = new Button(this);
+        hermes.setText(completoPedido ? "⏳ Aprofundando…" : "🧭 Aprofundar");
+        hermes.setTextSize(13f);
+        hermes.setOnClickListener(v -> pedirProfundidade());
+        barra.addView(hermes);
+        return barra;
+    }
+
+    /** Lista curta dos lugares mais próximos, para pular de ponto em ponto. */
+    private void mostrarProximos() {
+        Banco bd = Banco.de(this);
+        double lat = lugar.lat, lon = lugar.lon;
+        java.util.List<Banco.Lugar> perto = bd.proximos(lat, lon, prefs().tolerancia(), 25);
+        if (perto.isEmpty()) {
+            Toast.makeText(this, "Nenhum outro lugar guardado por aqui ainda.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.List<String> nomes = new java.util.ArrayList<>();
+        java.util.List<Banco.Lugar> validos = new java.util.ArrayList<>();
+        for (Banco.Lugar l : perto) {
+            if (l.chave.equals(lugar.chave)) continue;
+            nomes.add(l.titulo + "  ·  " + ServicoGuia.distTexto(l.distancia(lat, lon)));
+            validos.add(l);
+            if (nomes.size() >= 25) break;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Por perto (" + ServicoGuia.distTexto(1).replace("a ", "") + ")")
+                .setItems(nomes.toArray(new String[0]), (d, w) -> carregar(validos.get(w).chave))
+                .show();
+    }
+
+    private void mostrarFontes() {
+        String txt = lugar.fontes == null || lugar.fontes.isEmpty()
+                ? "As fontes aparecem quando a história é completada."
+                : String.join("\n", Coletor.linhasFontes(lugar.fontes));
+        new AlertDialog.Builder(this)
+                .setTitle("Fontes")
+                .setMessage(txt)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private Prefs prefs() {
+        return Prefs.de(this);
+    }
+
+    /**
+     * Pede uma pesquisa histórica mais profunda: manda a rua, o bairro e as
+     * coordenadas para a IA (ou abre o Hermes no Telegram, ou copia o pedido).
+     * O pedido é o de um professor de história e geografia: nomes, datas e
+     * fatos específicos daquele endereço.
+     */
+    private void pedirProfundidade() {
+        Prefs p = Prefs.de(this);
+        if (p.modo() == Prefs.MODO_CONVENCIONAL) {
+            escolherDestinoProfundidade();
+            return;
+        }
+        if (!p.temChaveIA()) {
+            escolherDestinoProfundidade();
+            return;
+        }
+        Toast.makeText(this, "Pesquisando a história do endereço…", Toast.LENGTH_SHORT).show();
+        final Banco.Lugar l = lugar;
+        final int modo = p.modo() == Prefs.MODO_PROFUNDA ? Prefs.MODO_PROFUNDA : Prefs.MODO_INTELIGENTE;
+        new Thread(() -> {
+            String aula = Assistente.gerar(p, l, null, null, modo);
+            if (aula == null) aula = Assistente.gerar(p, l, null, null, Prefs.MODO_PROFUNDA);
+            final String fim = aula;
+            h.post(() -> {
+                if (fim == null) {
+                    Toast.makeText(this, "A IA não respondeu. Vou abrir o Hermes no Telegram.", Toast.LENGTH_LONG).show();
+                    escolherDestinoProfundidade();
+                    return;
+                }
+                Banco.de(this).marcarAula(l.chave, fim, Prefs.MODO_PROFUNDA);
+                carregar(l.chave);
+            });
+        }, "profunda").start();
+    }
+
+    private void escolherDestinoProfundidade() {
+        String[] opcoes = {"Enviar para o Hermes no Telegram", "Enviar para o Telegram (já aberto)", "Copiar o pedido"};
+        new AlertDialog.Builder(this)
+                .setTitle("Pesquisa aprofundada")
+                .setItems(opcoes, (d, w) -> {
+                    String pedido = Assistente.pedidoHistorico(this, lugar);
+                    if (w == 0) {
+                        abrirTelegramHermes(pedido);
+                    } else if (w == 1) {
+                        copiar(pedido);
+                        abrirTelegram("");
+                    } else {
+                        copiar(pedido);
+                    }
+                })
+                .show();
+    }
+
+    private void copiar(String texto) {
+        android.content.ClipboardManager cb =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cb != null) cb.setPrimaryClip(android.content.ClipData.newPlainText("pedido", texto));
+        Toast.makeText(this, "Pedido copiado.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void abrirTelegram(String bot) {
+        String alvo = (bot == null || bot.isEmpty()) ? "https://t.me" : "https://t.me/" + bot;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(alvo)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Telegram não encontrado.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Abre o Telegram no Hermes com o pedido pronto (se o bot aceitar link com texto). */
+    private void abrirTelegramHermes(String pedido) {
+        String url = "https://t.me/rimon_bot?text=" + Uri.encode(pedido);
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            copiar(pedido);
+            abrirTelegram("");
+        }
+    }
+
     /** Tela: campo no topo + conteúdo. */
     private void desenhar() {
         if (lugar == null) return;
@@ -348,8 +497,11 @@ public class LugarActivity extends Activity {
 
         TextView titulo = texto(lugar.titulo, 30f, getColor(R.color.textoClaro));
         titulo.setTypeface(null, Typeface.BOLD);
-        titulo.setPadding(0, (int) dp(6), 0, (int) dp(12));
+        titulo.setPadding(0, (int) dp(6), 0, (int) dp(8));
         ll.addView(titulo);
+
+        // Aba de atalhos, no topo, no lugar do texto corrido
+        ll.addView(abaAtalhos());
 
         // Foto
         Bitmap foto = Varredura.foto(lugar.foto);
@@ -359,7 +511,7 @@ public class LugarActivity extends Activity {
             iv.setAdjustViewBounds(true);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             ll.addView(iv, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(190)));
+                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(160)));
         } else if (lugar.foto != null && !lugar.foto.isEmpty()) {
             ll.addView(new ProgressBar(this));
         }
@@ -376,7 +528,7 @@ public class LugarActivity extends Activity {
             m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM);
             mapa.getOverlays().add(m);
             ll.addView(mapa, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(190)));
+                    LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(160)));
             mapa.setOnClickListener(v -> {
                 Intent i = new Intent(Intent.ACTION_VIEW,
                         Uri.parse("geo:" + lugar.lat + "," + lugar.lon));
@@ -437,14 +589,15 @@ public class LugarActivity extends Activity {
         }
 
         if (lugar.historia != null && !lugar.historia.isEmpty()) {
+            final boolean[] aberto = {completoPedido};
             TextView botaoHist = new TextView(this);
-            botaoHist.setText("Ver a história completa");
+            botaoHist.setText(aberto[0] ? "Recolher a história" : "Ver a história completa");
             botaoHist.setTextColor(getColor(R.color.dourado));
             botaoHist.setTextSize(15f);
             botaoHist.setPadding(0, (int) dp(18), 0, (int) dp(6));
-            final boolean[] aberto = {false};
-            TextView historico = texto(Coletor.recortar(lugar.historia, 1600), 15f, getColor(R.color.textoClaro));
-            historico.setVisibility(View.GONE);
+            TextView historico = texto(Coletor.recortar(lugar.historia, mostrarTudo ? 100000 : 2200),
+                    15f, getColor(R.color.textoClaro));
+            historico.setVisibility(aberto[0] ? View.VISIBLE : View.GONE);
             botaoHist.setOnClickListener(v -> {
                 aberto[0] = !aberto[0];
                 historico.setVisibility(aberto[0] ? View.VISIBLE : View.GONE);

@@ -36,6 +36,17 @@ final class Assistente {
                     + "Use SOMENTE o material fornecido; não invente datas nem fatos. Português do Brasil, prosa envolvente, "
                     + "sem listas e sem títulos.";
 
+    private static final String PROMPT_ENDERECO =
+            "Você é um professor de história e geografia brasileiro, interessado em política, economia e fatos "
+                    + "históricos concretos. Para o ENDEREÇO informado (rua, bairro, cidade e coordenadas), conte o "
+                    + "que aconteceu ali: cite NOMES de pessoas relevantes, DATAS exatas e eventuais episódios "
+                    + "marcantes, como quem escreveu documentos importantes naquele local, quem morou ali, "
+                    + "qual prédio existe hoje. Exemplos do nível de detalhe esperado: \"Fato específico, em 1938, "
+                    + "com nome de quem estava presente\"; \"semana cultural de 1922 com os nomes dos participantes\"; "
+                    + "\"rua onde houve um atentado, em tal dia de tal ano\". Escreva 3 a 5 parágrafos (até 1.800 "
+                    + "caracteres), sem listas e sem títulos. Se não souber de um acontecimento, diga que não há "
+                    + "registro; nunca invente nome, data ou número.";
+
     private static final String SISTEMA =
             "Regras: responda em português do Brasil; nunca invente fatos, datas, nomes ou números que não estejam no material; "
                     + "se o material for insuficiente, diga o que é de fato conhecido e nada mais; "
@@ -47,8 +58,9 @@ final class Assistente {
         if (!p.temChaveIA()) return null;
         try {
             String material = material(l, bairro, cidade, modo);
-            String prompt = (modo == Prefs.MODO_PROFUNDA ? PROMPT_PROFUNDA : PROMPT_INTELIGENTE)
-                    + "\n\nMATERIAL:\n" + material;
+            String instrucao = modo == Prefs.MODO_PROFUNDA ? PROMPT_PROFUNDA : PROMPT_INTELIGENTE;
+            if (modo == Prefs.MODO_PROFUNDA) instrucao = PROMPT_ENDERECO;
+            String prompt = instrucao + "\n\nMATERIAL:\n" + material;
             return chamar(p, prompt);
         } catch (Exception e) {
             Log.d("IA" + ": " + e);
@@ -140,6 +152,40 @@ final class Assistente {
         } finally {
             c.disconnect();
         }
+    }
+
+    /**
+     * O pedido pronto, como um professor de história diria: GPS, rua, bairro e
+     * cidade com nome de pessoas e datas. Serve para a IA e para o Hermes no
+     * Telegram.
+     */
+    static String pedidoHistorico(android.content.Context c, Banco.Lugar l) {
+        Banco bd = Banco.de(c);
+        Banco.Lugar bairro = null, cidade = null;
+        try {
+            java.util.Map<String, Fontes.Disp> ex = Fontes.buscarLugarConteiner(l.lat, l.lon);
+            if (ex.get("bairro") != null) bairro = bd.porChave(ex.get("bairro").chave);
+            if (ex.get("cidade") != null) cidade = bd.porChave(ex.get("cidade").chave);
+        } catch (Exception e) {
+            Log.d("pedido: " + e);
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Sou professor de história e geografia e estou em campo.\n");
+        sb.append("LOCAL: ").append(l.titulo).append("\n");
+        if (bairro != null) sb.append("BAIRRO: ").append(Fontes.limparNome(bairro.titulo)).append("\n");
+        if (cidade != null) sb.append("CIDADE: ").append(cidade.titulo).append("\n");
+        sb.append("COORDENADAS: ").append(String.format(java.util.Locale.US, "%.5f, %.5f", l.lat, l.lon)).append("\n");
+        sb.append("Endereço: https://www.openstreetmap.org/?mlat=").append(l.lat)
+                .append("&mlon=").append(l.lon).append("\n\n");
+        sb.append("Pesquise os fatos históricos deste ponto e responda como um professor de história: "
+                + "nomes de pessoas relevantes, datas exatas e episódios marcantes que aconteceram aqui "
+                + "(documentos redigidos, moradores, inaugurações, eventos políticos). "
+                + "Nada de generalidades: quero nome, data e o que aconteceu. "
+                + "Se não houver registro, diga explicitamente que não há.");
+        if (l.fatos != null && !l.fatos.isEmpty()) {
+            sb.append("\n\nO que já sabemos:\n").append(l.fatos);
+        }
+        return sb.toString();
     }
 
     /** Testa a chave: devolve null se deu certo, ou uma mensagem curta do que falhou. */
