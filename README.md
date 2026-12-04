@@ -30,3 +30,8 @@ Push na `main` → GitHub Actions compila, publica o APK em Releases e envia pel
 Telegram (`TELEGRAM_TOKEN` / `TELEGRAM_CHAT_ID`).
 
 Pacote Android: `br.rimonier.guiaturistico` · APK `GuiaTuristico-vN.apk`.
+
+## Fontes
+
+Ver [FONTES.md](FONTES.md): quais das 100 fontes estão no app, quais são grátis,
+quais são pagas e quais só funcionam por pesquisa web.
