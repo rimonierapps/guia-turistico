@@ -48,6 +48,9 @@ final class Coletor {
             case "estacao": return "Estação de trem / metrô";
             case "quartel": return "Quartel";
             case "faculdade": return "Universidade / faculdade";
+            case "mirante": return "Mirante / vista panorâmica";
+            case "galeria": return "Galeria / centro cultural";
+            case "shopping": return "Shopping";
             case "facilidade": return "Facilidade";
             case "cidade": return "Cidade";
             case "wiki": return "Ponto de interesse";
@@ -134,6 +137,31 @@ final class Coletor {
                 if (d != null) {
                     art = Fontes.artigo(d.name);
                     titulo = d.name;
+                }
+            }
+            // Página de desambiguação não serve: tenta a versão ligada ao bairro/cidade
+            if (art.resumo != null && Fontes.ehDesambiguacao(art.titulo, art.resumo,
+                    wi == null ? null : wi.descricaoPt)) {
+                String regiao = null;
+                try {
+                    java.util.Map<String, Fontes.Disp> regiaoCtx = Fontes.buscarLugarConteiner(l.lat, l.lon);
+                    if (regiaoCtx.get("bairro") != null) regiao = regiaoCtx.get("bairro").name;
+                    else if (regiaoCtx.get("cidade") != null) regiao = regiaoCtx.get("cidade").name;
+                } catch (Exception ignored) {
+                }
+                String alt = Fontes.tituloAlternativo(titulo, regiao, l.lat, l.lon);
+                if (alt != null) {
+                    Fontes.Artigo altArt = Fontes.artigo(alt);
+                    if (altArt.resumo != null && !Fontes.ehDesambiguacao(altArt.titulo, altArt.resumo, null)) {
+                        art = altArt;
+                        titulo = alt;
+                        bd.atualizarCampo(l.chave, "titulo_fonte", alt);
+                        if (altArt.titulo != null && !altArt.titulo.isEmpty()
+                                && ("atracao".equals(l.kind) || "wiki".equals(l.kind))) {
+                            l.titulo = Fontes.limparNome(alt);
+                            bd.atualizarCampo(l.chave, "titulo", l.titulo);
+                        }
+                    }
                 }
             }
             if (art.resumo != null && art.resumo.length() > 2) {

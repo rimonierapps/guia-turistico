@@ -120,6 +120,8 @@ final class Varredura {
             }
             candidatos.sort((a, b) -> Double.compare(b.forca - b.metros / 500.0, a.forca - a.metros / 500.0));
 
+            // Raio grande (10 km ou mais): mostra muitos pontos, mas baixa a história
+            // só dos mais importantes — o resto fica no mapa para o usuário tocar.
             int limite = primeiraVez ? Fontes.MAX_TEXTO_COMPLETO : Fontes.MAX_TEXTO_COMPLETO;
             if (p.facilidades()) limite = Fontes.MAX_TEXTO_COMPLETO;
             int feitos = 0;

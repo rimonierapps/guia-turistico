@@ -138,6 +138,12 @@ public final class Fontes {
                     + "way(around:" + raio + "," + lat + "," + lon + ")[\"military\"][\"name\"];"
                     + "way(around:" + raio + "," + lat + "," + lon + ")[\"building\"=\"yes\"][\"name\"][\"wikidata\"];"
                     + "way(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"=\"place_of_worship\"][\"heritage\"];"
+                    // Pontos turísticos de verdade: atração, museu, mirante, galeria,
+                    // parque, jardim, centro de arte e shopping.
+                    + "nwr(around:" + raio + "," + lat + "," + lon + ")[\"tourism\"~\"attraction|museum|viewpoint|gallery|artwork\"][\"name\"];"
+                    + "nwr(around:" + raio + "," + lat + "," + lon + ")[\"leisure\"~\"park|garden\"][\"name\"];"
+                    + "nwr(around:" + raio + "," + lat + "," + lon + ")[\"shop\"=\"mall\"][\"name\"];"
+                    + "nwr(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"=\"arts_centre\"][\"name\"];"
                     + (facilidades
                         ? "node(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"~\"^(restaurant|fast_food|fuel|pharmacy|marketplace)\"][\"name\"];"
                           + "way(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"~\"^(restaurant|fast_food|fuel|pharmacy|marketplace)\"][\"name\"];"
@@ -205,13 +211,23 @@ public final class Fontes {
                     }
                     chavePrefixo = "osm";
                 } else if (t.has("tourism")) {
-                    kind = "atracao";
+                    String tur = t.optString("tourism", "");
+                    if ("viewpoint".equals(tur)) kind = "mirante";
+                    else if ("gallery".equals(tur)) kind = "galeria";
+                    else kind = "atracao";
                     chavePrefixo = "osm";
                 } else if (t.has("historic")) {
                     kind = "historico";
                     chavePrefixo = "osm";
-                } else if ("park".equals(t.optString("leisure", ""))) {
+                } else if ("park".equals(t.optString("leisure", ""))
+                        || "garden".equals(t.optString("leisure", ""))) {
                     kind = "parque";
+                    chavePrefixo = "osm";
+                } else if ("mall".equals(t.optString("shop", ""))) {
+                    kind = "shopping";
+                    chavePrefixo = "osm";
+                } else if ("arts_centre".equals(t.optString("amenity", ""))) {
+                    kind = "galeria";
                     chavePrefixo = "osm";
                 } else if (t.has("heritage")) {
                     kind = "patrimonio";
@@ -346,6 +362,9 @@ public final class Fontes {
             case "quartel": f = 2.7; break;
             case "faculdade": f = 2.5; break;
             case "facilidade": f = 0.3; break;
+            case "mirante": f = 3.0; break;
+            case "galeria": f = 2.4; break;
+            case "shopping": f = 1.8; break;
             default: f = 1.0;
         }
         if (kind.equals("bairro")) {
@@ -643,6 +662,65 @@ public final class Fontes {
         if (a.resumo == null) a.resumo = "";
         a.texto = textoHistoria(a.titulo);
         return a;
+    }
+
+    private static final java.util.regex.Pattern DESAMBIG_TITULO =
+            java.util.regex.Pattern.compile("\\((desambiguação|desambiguacao)\\)", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern DESAMBIG_TEXTO =
+            java.util.regex.Pattern.compile("(pode referir-se a|pode se referir a|página de desambiguação|"
+                    + "desambiguação|significados distintos|também pode designar|é o nome de vários|"
+                    + "pode significar)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** O artigo é uma página de desambiguação (lista de significados)? */
+    static boolean ehDesambiguacao(String titulo, String resumo, String descricao) {
+        if (titulo != null && DESAMBIG_TITULO.matcher(titulo).find()) return true;
+        String t = (resumo == null ? "" : resumo) + " " + (descricao == null ? "" : descricao);
+        if (t.length() > 900) t = t.substring(0, 900);
+        return DESAMBIG_TEXTO.matcher(t).find();
+    }
+
+    /**
+     * Alternativa para quando o nome cai numa desambiguação: procura na Wikipédia
+     * a versão que tem relação com a região onde a pessoa está (bairro/cidade).
+     */
+    static String tituloAlternativo(String nome, String regiao, double lat, double lon) {
+        try {
+            String base = nome == null ? "" : nome.trim();
+            if (base.isEmpty()) return null;
+            if (regiao != null && !regiao.trim().isEmpty()) {
+                String[] tentativas = {
+                        base + " (" + regiao + ")",
+                        base + " (" + regiao + ", " + regiao + ")",
+                        base + " (bairro)",
+                        base + " (" + regiao + ")"
+                };
+                for (String t : tentativas) {
+                    String url = "https://pt.wikipedia.org/w/api.php?action=query&prop=extracts&exchars=200"
+                            + "&explaintext=1&redirects=1&format=json&formatversion=2&titles="
+                            + java.net.URLEncoder.encode(t, "UTF-8");
+                    JSONObject o = httpJson(url);
+                    JSONObject pg = o.getJSONObject("query").getJSONArray("pages").getJSONObject(0);
+                    String tit = pg.optString("title", "");
+                    String exc = pg.optString("extract", "");
+                    if (tit.isEmpty() || exc.isEmpty() || pg.optBoolean("missing", false)) continue;
+                    if (ehDesambiguacao(tit, exc, null)) continue;
+                    if (regiao != null && !exc.toLowerCase(java.util.Locale.ROOT)
+                            .contains(regiao.toLowerCase(java.util.Locale.ROOT)) && lat == 0) continue;
+                    return tit;
+                }
+            }
+            // Sem região: pega o artigo de mesmo nome mais próximo pelo mapa
+            List<Disp> perto = buscarWikipedia(lat, lon, 30000);
+            for (Disp d : perto) {
+                if (d.name.toLowerCase(java.util.Locale.ROOT)
+                        .startsWith(base.toLowerCase(java.util.Locale.ROOT))) {
+                    return d.name;
+                }
+            }
+        } catch (Exception e) {
+            Log.d("desambiguacao: " + e);
+        }
+        return null;
     }
 
     /** Texto limpo de seções de história/cultura do artigo. */

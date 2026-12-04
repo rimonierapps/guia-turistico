@@ -225,6 +225,15 @@ public final class Prefs {
         sp.edit().putString("geonames_user", v == null ? "" : v.trim()).apply();
     }
 
+    /** Se o raio é grande, o app mostra muitos pontos no mapa. */
+    public boolean mostrarGrande() {
+        return sp.getBoolean("mostrar_grande", false);
+    }
+
+    public void setMostrarGrande(boolean b) {
+        sp.edit().putBoolean("mostrar_grande", b).apply();
+    }
+
     // ---- Chave liga/desliga do acompanhamento ----
     /** Se o guia está ligado (GPS e preparação). */
     public boolean guiaLigado() {

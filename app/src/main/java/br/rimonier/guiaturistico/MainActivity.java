@@ -402,10 +402,11 @@ public class MainActivity extends Activity {
             raiz.addView(cartao("Aguardando o GPS", "Assim que o celular pegar a posição, os lugares com história aparecem aqui.", null));
         } else {
             List<Banco.Lugar> perto = new java.util.ArrayList<>();
-            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 60)) {
+            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 200)) {
                 if ("facilidade".equals(l.kind) && !prefs.facilidades()) continue;
+                if ("via".equals(l.kind) || "bairro".equals(l.kind) || "cidade".equals(l.kind)) continue;
                 perto.add(l);
-                if (perto.size() >= 20) break;
+                if (perto.size() >= 40) break;
             }
             if (perto.isEmpty()) {
                 raiz.addView(cartao("Nada catalogado por aqui ainda",
@@ -463,6 +464,9 @@ public class MainActivity extends Activity {
         }
 
         // Arrastar para baixo atualiza os lugares por perto agora
+        // Arrastar para atualizar SÓ quando o conteúdo já está no topo (como nas
+        // redes sociais). O SwipeRefreshLayout do Android já faz isso: ele só
+        // dispara quando a rolagem está em 0; no meio da lista o gesto rola.
         androidx.swiperefreshlayout.widget.SwipeRefreshLayout sw =
                 new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
         sw.addView(sv);
