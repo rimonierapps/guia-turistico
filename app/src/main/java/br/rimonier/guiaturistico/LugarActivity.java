@@ -848,7 +848,12 @@ public class LugarActivity extends Activity {
                     }));
         }
 
-        if (lugar.endereco != null && !lugar.endereco.isEmpty()) {
+        if (lugar.endereco != null && lugar.endereco.startsWith("dicionarioderuas:")) {
+            TextView ant = texto("📜 Dicionário de Ruas de São Paulo — história oficial da rua",
+                    12f, getColor(R.color.dourado));
+            ant.setPadding(0, 0, 0, (int) dp(4));
+            ll.addView(ant);
+        } else if (lugar.endereco != null && !lugar.endereco.isEmpty()) {
             TextView end = texto(lugar.endereco, 12f, getColor(R.color.textoSuave));
             end.setPadding(0, 0, 0, (int) dp(4));
             ll.addView(end);
@@ -872,6 +877,50 @@ public class LugarActivity extends Activity {
                         getColor(R.color.textoSuave));
                 mais.setPadding(0, (int) dp(4), 0, 0);
                 ll.addView(mais);
+            }
+        }
+
+        // História oficial da rua (Dicionário de Ruas): entra antes do resumo
+        if (lugar.historicoRuaSP != null && !lugar.historicoRuaSP.isEmpty()) {
+            TextView rotR = texto("História da rua", 12f, getColor(R.color.dourado));
+            rotR.setTypeface(null, Typeface.BOLD);
+            rotR.setAllCaps(true);
+            rotR.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            ll.addView(rotR);
+            final boolean[] abertoRua = {false};
+            TextView corpoRua = texto(Coletor.recortar(lugar.historicoRuaSP, 700), 15f,
+                    getColor(R.color.textoClaro));
+            corpoRua.setOnClickListener(v -> {
+                abertoRua[0] = !abertoRua[0];
+                corpoRua.setText(abertoRua[0] ? lugar.historicoRuaSP
+                        : Coletor.recortar(lugar.historicoRuaSP, 700));
+            });
+            ll.addView(corpoRua);
+            if (lugar.fotoAntiga != null && !lugar.fotoAntiga.isEmpty()) {
+                TextView leg = texto("Foto antiga · Dicionário de Ruas (Prefeitura de SP)",
+                        11f, getColor(R.color.textoSuave));
+                leg.setPadding(0, (int) dp(10), 0, (int) dp(4));
+                ll.addView(leg);
+                ImageView iv = new ImageView(this);
+                iv.setAdjustViewBounds(true);
+                LinearLayout.LayoutParams lpF = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, (int) dp(200));
+                lpF.setMargins(-(int) dp(18), 0, -(int) dp(18), 0);
+                ll.addView(iv, lpF);
+                final String urlF = lugar.fotoAntiga;
+                Bitmap bF = Varredura.foto(urlF);
+                if (bF != null) {
+                    iv.setImageBitmap(bF);
+                } else {
+                    iv.setBackgroundColor(getColor(R.color.fundoCartao));
+                    new Thread(() -> {
+                        Bitmap bb = Avisos.baixarFoto(urlF);
+                        if (bb != null) {
+                            Varredura.guardarFoto(urlF, bb);
+                            h.post(() -> iv.setImageBitmap(bb));
+                        }
+                    }, "foto-antiga").start();
+                }
             }
         }
 
@@ -1043,7 +1092,28 @@ public class LugarActivity extends Activity {
         acoes.addView(fechar);
         ll.addView(acoes);
 
-        setContentView(raiz);
+        // Arrastar para baixo = atualizar este ponto (rebaixa a história)
+        androidx.swiperefreshlayout.widget.SwipeRefreshLayout sw =
+                new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
+        sw.addView(raiz);
+        sw.setOnRefreshListener(() -> {
+            Toast.makeText(this, "Atualizando este ponto…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try {
+                    if (lugar != null) {
+                        Banco.de(this).limparCampoDaChave(lugar.chave, "fatos");
+                        Varredura.completar(this, lugar);
+                    }
+                } catch (Exception e) {
+                    Log.d("atualizar ponto: " + e);
+                }
+                h.post(() -> {
+                    sw.setRefreshing(false);
+                    if (lugar != null) carregar(lugar.chave);
+                });
+            }, "atualizar-ponto").start();
+        });
+        setContentView(sw);
     }
 
     private void bancoLimparAula() {

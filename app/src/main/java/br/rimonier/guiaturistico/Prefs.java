@@ -191,7 +191,7 @@ public final class Prefs {
     /** Lista fixa com o nome de cada fonte. */
     public static final String[] FONTES = {
             "Wikipédia", "Wikidata", "OpenStreetMap", "Wikimedia Commons", "OpenTripMap",
-            "GeoNames", "Nominatim", "IBGE", "IA (DeepSeek)"
+            "GeoNames", "Nominatim", "Dicionário de Ruas", "IBGE", "IA (DeepSeek)"
     };
 
     public boolean fonteLigada(String nome) {

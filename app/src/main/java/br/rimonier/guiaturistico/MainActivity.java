@@ -462,7 +462,28 @@ public class MainActivity extends Activity {
             }
         }
 
-        setContentView(sv);
+        // Arrastar para baixo atualiza os lugares por perto agora
+        androidx.swiperefreshlayout.widget.SwipeRefreshLayout sw =
+                new androidx.swiperefreshlayout.widget.SwipeRefreshLayout(this);
+        sw.addView(sv);
+        sw.setOnRefreshListener(() -> {
+            Location l = minhaPosicao();
+            if (l == null) {
+                sw.setRefreshing(false);
+                Toast.makeText(this, "Ainda sem posição do GPS.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Toast.makeText(this, "Atualizando os lugares por perto…", Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                Varredura.rodar(this, l);
+                h.post(() -> {
+                    sw.setRefreshing(false);
+                    montar();
+                    Toast.makeText(this, "Atualizado.", Toast.LENGTH_SHORT).show();
+                });
+            }, "atualizar-arrasto").start();
+        });
+        setContentView(sw);
     }
 
     /**

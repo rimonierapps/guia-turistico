@@ -15,7 +15,7 @@ import android.location.Location;
 final class Banco extends SQLiteOpenHelper {
 
     private static final String ARQ = "guia.db";
-    private static final int VERSAO = 2;
+    private static final int VERSAO = 3;
 
     private static Banco instancia;
 
@@ -35,7 +35,7 @@ final class Banco extends SQLiteOpenHelper {
                 + "kind TEXT, tipo TEXT, titulo TEXT, resumo TEXT, historia TEXT,"
                 + "lat REAL, lon REAL, metros REAL, forca REAL,"
                 + "wikidata TEXT, commons TEXT, foto TEXT, fotos TEXT,"
-                + "fontes TEXT, ibge TEXT, curiosidade TEXT, fatos TEXT, titulo_fonte TEXT, endereco TEXT,"
+                + "fontes TEXT, ibge TEXT, curiosidade TEXT, fatos TEXT, titulo_fonte TEXT, endereco TEXT, historico_ruasp TEXT, foto_antiga TEXT,"
                 + "aula TEXT, modo_aula INTEGER, aula_em INTEGER,"
                 + "atualizado INTEGER, favorito INTEGER DEFAULT 0)");
         db.execSQL("CREATE INDEX idx_lugar_titulo ON lugar(titulo)");
@@ -52,6 +52,14 @@ final class Banco extends SQLiteOpenHelper {
         // Atualização sem perder o que já foi baixado: só acrescenta a coluna nova
         try {
             db.execSQL("ALTER TABLE lugar ADD COLUMN endereco TEXT");
+        } catch (Exception ignored) {
+        }
+        try {
+            db.execSQL("ALTER TABLE lugar ADD COLUMN historico_ruasp TEXT");
+        } catch (Exception ignored) {
+        }
+        try {
+            db.execSQL("ALTER TABLE lugar ADD COLUMN foto_antiga TEXT");
         } catch (Exception ignored) {
         }
         try {
@@ -85,6 +93,8 @@ final class Banco extends SQLiteOpenHelper {
         String fatos;
         String tituloFonte;
         String endereco;
+        String historicoRuaSP;
+        String fotoAntiga;
         String aula;
         int modoAula;
         long aulaEm;
@@ -182,6 +192,8 @@ final class Banco extends SQLiteOpenHelper {
         v.put("fatos", l.fatos);
         v.put("titulo_fonte", l.tituloFonte);
         v.put("endereco", l.endereco);
+        v.put("historico_ruasp", l.historicoRuaSP);
+        v.put("foto_antiga", l.fotoAntiga);
         v.put("aula", l.aula);
         v.put("modo_aula", l.modoAula);
         v.put("aula_em", l.aulaEm);
@@ -196,6 +208,11 @@ final class Banco extends SQLiteOpenHelper {
     void limparCampo(String campo) {
         String col = campo;
         getWritableDatabase().execSQL("UPDATE lugar SET " + col + "=NULL");
+    }
+
+    /** Limpa um campo só de um lugar (para ele ser baixado de novo). */
+    void limparCampoDaChave(String chave, String campo) {
+        getWritableDatabase().execSQL("UPDATE lugar SET " + campo + "=NULL WHERE chave=?", new Object[]{chave});
     }
 
     void atualizarCampo(String chave, String campo, String valor) {
@@ -398,6 +415,8 @@ final class Banco extends SQLiteOpenHelper {
         l.fatos = c.getString(c.getColumnIndexOrThrow("fatos"));
         l.tituloFonte = c.getString(c.getColumnIndexOrThrow("titulo_fonte"));
         l.endereco = c.getString(c.getColumnIndexOrThrow("endereco"));
+        l.historicoRuaSP = c.getString(c.getColumnIndexOrThrow("historico_ruasp"));
+        l.fotoAntiga = c.getString(c.getColumnIndexOrThrow("foto_antiga"));
         l.aula = c.getString(c.getColumnIndexOrThrow("aula"));
         l.modoAula = c.getInt(c.getColumnIndexOrThrow("modo_aula"));
         l.aulaEm = c.getLong(c.getColumnIndexOrThrow("aula_em"));

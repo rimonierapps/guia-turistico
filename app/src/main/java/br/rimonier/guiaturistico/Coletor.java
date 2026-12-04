@@ -181,6 +181,38 @@ final class Coletor {
             }
         }
 
+        String histRua = l.historicoRuaSP;
+        // 5b) Dicionário de Ruas de São Paulo: história oficial, nome antigo e
+        // foto antiga datada. Vale só para ruas (e só se a fonte estiver ligada).
+        if (prefs.fonteLigada("Dicionário de Ruas") && "via".equals(l.kind)
+                && (l.endereco == null || !l.endereco.contains("dicionarioderuas"))) {
+            Fontes.RuaSP rua = Fontes.dicionarioRuasSP(l.titulo);
+            if (rua != null) {
+                StringBuilder sb = new StringBuilder();
+                if (rua.nomeAnterior != null) {
+                    sb.append("Antes se chamava ").append(rua.nomeAnterior).append(". ");
+                }
+                if (rua.legislacao != null && !rua.legislacao.isEmpty()) {
+                    sb.append(rua.legislacao).append(" ");
+                }
+                if (rua.historico != null && !rua.historico.isEmpty()) {
+                    String hist = Fontes.recortar(rua.historico, 2500);
+                    sb.append(hist);
+                }
+                if (sb.length() > 0) {
+                    bd.atualizarCampo(l.chave, "historico_ruasp", sb.toString().trim());
+                }
+                if (rua.fotoAntiga != null && (l.foto == null || l.foto.isEmpty())) {
+                    bd.atualizarCampo(l.chave, "foto", rua.fotoAntiga);
+                }
+                if (rua.fotoAntiga != null) {
+                    bd.atualizarCampo(l.chave, "foto_antiga", rua.fotoAntiga);
+                }
+                bd.atualizarCampo(l.chave, "endereco", "dicionarioderuas:"
+                        + (rua.nomeExtenso == null ? l.titulo : rua.nomeExtenso));
+            }
+        }
+
         // 6) FATOS: aniversário do lugar + eventos que aconteceram aqui
         if (l.fatos == null || l.fatos.isEmpty()) {
             String fatos = montarFatos(l, wi);
@@ -253,6 +285,11 @@ final class Coletor {
             fora.add(f.linha());
         }
 
+        // Fatos da história oficial da rua (Dicionário de Ruas da Prefeitura)
+        if (l.historicoRuaSP != null && !l.historicoRuaSP.isEmpty()) {
+            List<Fontes.Fato> fsRua = Fontes.extrairFatos(l.historicoRuaSP, "Dicionário de Ruas (SP)", 10);
+            for (Fontes.Fato f : fsRua) fora.add(f.linha());
+        }
         if (l.historia != null && !l.historia.isEmpty()) {
             List<Fontes.Fato> fs = Fontes.extrairFatos(l.historia, "Wikipédia", 14);
             for (Fontes.Fato f : fs) {

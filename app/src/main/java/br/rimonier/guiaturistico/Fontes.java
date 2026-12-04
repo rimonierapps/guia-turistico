@@ -1102,6 +1102,105 @@ public final class Fontes {
         }
     }
 
+
+    /** ------------------------------------------------------------------ */
+    /** Dicionário de Ruas de São Paulo (API aberta, sem chave) ----------- */
+    /** ------------------------------------------------------------------ */
+
+    /** O que o Dicionário de Ruas conta de uma rua de São Paulo. */
+    static final class RuaSP {
+        String nomeExtenso;
+        String nomeAnterior;
+        String historico;      // texto limpo
+        String legislacao;     // leis e decretos que mudaram o nome
+        String fontes;         // jornais e acervos citados
+        String fotoAntiga;     // primeira foto histórica
+        String fotoAntigaAno;
+        String fotoAntigaAcervo;
+        java.util.List<String> fotos = new ArrayList<>();
+    }
+
+    /**
+     * Busca a rua no Dicionário de Ruas de São Paulo. Aceita o nome completo
+     * ("Avenida Paulista") ou só o nome. Devolve null quando não é rua de SP.
+     */
+    static RuaSP dicionarioRuasSP(String nomeCompleto) {
+        if (nomeCompleto == null) return null;
+        String nome = nomeCompleto.trim();
+        if (nome.isEmpty()) return null;
+        try {
+            String slug = slugRuaSP(nome);
+            String url = "https://api.dicionarioderuas.prefeitura.sp.gov.br/api/v1/logradouro"
+                    + "?filters[][slug@equal:and]=" + URLEncoder.encode(slug, "UTF-8");
+            JSONObject o = httpJson(url);
+            org.json.JSONArray arr = o.optJSONArray("data");
+            if (arr == null || arr.length() == 0) return null;
+            JSONObject d = arr.getJSONObject(0);
+            RuaSP r = new RuaSP();
+            r.nomeExtenso = d.optString("logradouro_extenso", null);
+            r.nomeAnterior = vazio(d.optString("nome_anterior", ""));
+            r.historico = htmlParaTexto(d.optString("historico", ""));
+            r.fontes = htmlParaTexto(d.optString("fontes", ""));
+            StringBuilder leg = new StringBuilder();
+            String lei = vazio(d.optString("legislacao_descricao", ""));
+            if (lei != null) leg.append(lei);
+            String notas = htmlParaTexto(d.optString("notas", ""));
+            if (!notas.isEmpty()) {
+                if (leg.length() > 0) leg.append(" ");
+                leg.append(notas);
+            }
+            r.legislacao = leg.toString().trim();
+            Object fotosObj = d.opt("fotos_logradouro");
+            if (fotosObj instanceof JSONObject) {
+                JSONObject fo = (JSONObject) fotosObj;
+                org.json.JSONArray files = fo.optJSONArray("files");
+                if (files != null && files.length() > 0) {
+                    String u = files.getJSONObject(0).optString("url", null);
+                    if (u != null && u.startsWith("http")) {
+                        r.fotoAntiga = u;
+                        r.fotoAntigaAno = vazio(fo.optString("ano", ""));
+                        r.fotoAntigaAcervo = vazio(fo.optString("acervo", ""));
+                        r.fotos.add(u);
+                    }
+                }
+            } else if (fotosObj instanceof org.json.JSONArray) {
+                org.json.JSONArray fa = (org.json.JSONArray) fotosObj;
+                for (int i = 0; i < fa.length() && i < 6; i++) {
+                    JSONObject fo = fa.getJSONObject(i);
+                    org.json.JSONArray files = fo.optJSONArray("files");
+                    if (files == null || files.length() == 0) continue;
+                    String u = files.getJSONObject(0).optString("url", null);
+                    if (u != null && u.startsWith("http")) {
+                        r.fotos.add(u);
+                        if (r.fotoAntiga == null) {
+                            r.fotoAntiga = u;
+                            r.fotoAntigaAno = vazio(fo.optString("ano", ""));
+                            r.fotoAntigaAcervo = vazio(fo.optString("acervo", ""));
+                        }
+                    }
+                }
+            }
+            return r;
+        } catch (Exception e) {
+            Log.d("dicionario ruas: " + e);
+            return null;
+        }
+    }
+
+    /** "Avenida Paulista" -> "avenida-paulista" (o formato que a API espera). */
+    static String slugRuaSP(String nome) {
+        String n = java.text.Normalizer.normalize(nome, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        n = n.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9\\s-]", "").trim();
+        n = n.replaceAll("\\s+", "-");
+        // a API usa o nome completo com o tipo: "avenida-paulista", "rua-x"
+        return n;
+    }
+
+    private static String vazio(String s) {
+        return s == null || s.trim().isEmpty() ? null : s.trim();
+    }
+
     /** ------------------------------------------------------------------ */
     /** Vias: achar o artigo certo de uma rua pelo tipo do nome ------------ */
 
