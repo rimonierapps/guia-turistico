@@ -1201,6 +1201,74 @@ public final class Fontes {
         return s == null || s.trim().isEmpty() ? null : s.trim();
     }
 
+
+    /** ------------------------------------------------------------------ */
+    /** Internet Archive e Open Library (API aberta, sem chave) ----------- */
+    /** ------------------------------------------------------------------ */
+
+    /** Só é usado em textos e links; nunca baixa arquivo do acervo. */
+
+    /** Livros e documentos do Internet Archive que citam o lugar. */
+    static List<String> internetArchive(String termo, int limite) {
+        List<String> out = new ArrayList<>();
+        if (termo == null || termo.trim().isEmpty()) return out;
+        try {
+            String q = "title:(" + termo.trim() + ") OR description:(" + termo.trim() + ")";
+            String url = "https://archive.org/advancedsearch.php?q=" + URLEncoder.encode(q, "UTF-8")
+                    + "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=year"
+                    + "&rows=" + limite + "&output=json";
+            JSONObject o = httpJson(url);
+            JSONObject resp = o.optJSONObject("response");
+            if (resp == null) return out;
+            org.json.JSONArray docs = resp.optJSONArray("docs");
+            if (docs == null) return out;
+            for (int i = 0; i < docs.length(); i++) {
+                JSONObject d = docs.getJSONObject(i);
+                String titulo = d.optString("title", "");
+                if (titulo.isEmpty()) continue;
+                String ano = d.optString("year", "");
+                String id = d.optString("identifier", "");
+                out.add(titulo + (ano.isEmpty() ? "" : " (" + ano + ")")
+                        + " — https://archive.org/details/" + id);
+            }
+        } catch (Exception e) {
+            Log.d("internet archive: " + e);
+        }
+        return out;
+    }
+
+    /** Livros publicados sobre o lugar (Open Library). */
+    static List<String> openLibrary(String termo, int limite) {
+        List<String> out = new ArrayList<>();
+        if (termo == null || termo.trim().isEmpty()) return out;
+        try {
+            String url = "https://openlibrary.org/search.json?q=" + URLEncoder.encode(termo.trim(), "UTF-8")
+                    + "&limit=" + limite + "&fields=title,author_name,first_publish_year,key";
+            JSONObject o = httpJson(url);
+            org.json.JSONArray docs = o.optJSONArray("docs");
+            if (docs == null) return out;
+            for (int i = 0; i < docs.length(); i++) {
+                JSONObject d = docs.getJSONObject(i);
+                String titulo = d.optString("title", "");
+                if (titulo.isEmpty()) continue;
+                StringBuilder sb = new StringBuilder(titulo);
+                org.json.JSONArray autores = d.optJSONArray("author_name");
+                if (autores != null && autores.length() > 0) {
+                    sb.append(" — ").append(autores.optString(0, ""));
+                }
+                if (d.has("first_publish_year")) {
+                    sb.append(" (").append(d.optInt("first_publish_year")).append(")");
+                }
+                String key = d.optString("key", "");
+                if (!key.isEmpty()) sb.append(" — https://openlibrary.org").append(key);
+                out.add(sb.toString());
+            }
+        } catch (Exception e) {
+            Log.d("open library: " + e);
+        }
+        return out;
+    }
+
     /** ------------------------------------------------------------------ */
     /** Vias: achar o artigo certo de uma rua pelo tipo do nome ------------ */
 

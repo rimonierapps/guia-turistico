@@ -232,6 +232,27 @@ final class Coletor {
             }
         }
 
+        // 7b) Livros e documentos que falam deste lugar (acervos abertos)
+        if ((l.livros == null || l.livros.isEmpty())
+                && (prefs.fonteLigada("Internet Archive") || prefs.fonteLigada("Open Library"))) {
+            List<String> linhasLivros = new ArrayList<>();
+            String busca = Fontes.limparNome(l.titulo);
+            if (prefs.fonteLigada("Internet Archive")) {
+                for (String s2 : Fontes.internetArchive(busca, 4)) {
+                    linhasLivros.add("Internet Archive: " + s2);
+                }
+            }
+            if (prefs.fonteLigada("Open Library")) {
+                for (String s2 : Fontes.openLibrary(busca, 4)) {
+                    linhasLivros.add("Open Library: " + s2);
+                }
+            }
+            if (!linhasLivros.isEmpty()) {
+                bd.atualizarCampo(l.chave, "livros", String.join("\n", linhasLivros));
+                l.livros = String.join("\n", linhasLivros);
+            }
+        }
+
         // 8) IBGE, para cidades
         if ("cidade".equals(l.kind) && prefs.fonteLigada("IBGE") && (l.ibge == null || l.ibge.isEmpty())) {
             String ib = Fontes.ibgeMunicipio(l.titulo, null);

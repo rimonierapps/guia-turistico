@@ -15,7 +15,7 @@ import android.location.Location;
 final class Banco extends SQLiteOpenHelper {
 
     private static final String ARQ = "guia.db";
-    private static final int VERSAO = 3;
+    private static final int VERSAO = 4;
 
     private static Banco instancia;
 
@@ -35,7 +35,7 @@ final class Banco extends SQLiteOpenHelper {
                 + "kind TEXT, tipo TEXT, titulo TEXT, resumo TEXT, historia TEXT,"
                 + "lat REAL, lon REAL, metros REAL, forca REAL,"
                 + "wikidata TEXT, commons TEXT, foto TEXT, fotos TEXT,"
-                + "fontes TEXT, ibge TEXT, curiosidade TEXT, fatos TEXT, titulo_fonte TEXT, endereco TEXT, historico_ruasp TEXT, foto_antiga TEXT,"
+                + "fontes TEXT, ibge TEXT, curiosidade TEXT, fatos TEXT, titulo_fonte TEXT, endereco TEXT, historico_ruasp TEXT, foto_antiga TEXT, livros TEXT,"
                 + "aula TEXT, modo_aula INTEGER, aula_em INTEGER,"
                 + "atualizado INTEGER, favorito INTEGER DEFAULT 0)");
         db.execSQL("CREATE INDEX idx_lugar_titulo ON lugar(titulo)");
@@ -60,6 +60,10 @@ final class Banco extends SQLiteOpenHelper {
         }
         try {
             db.execSQL("ALTER TABLE lugar ADD COLUMN foto_antiga TEXT");
+        } catch (Exception ignored) {
+        }
+        try {
+            db.execSQL("ALTER TABLE lugar ADD COLUMN livros TEXT");
         } catch (Exception ignored) {
         }
         try {
@@ -95,6 +99,7 @@ final class Banco extends SQLiteOpenHelper {
         String endereco;
         String historicoRuaSP;
         String fotoAntiga;
+        String livros;
         String aula;
         int modoAula;
         long aulaEm;
@@ -112,6 +117,7 @@ final class Banco extends SQLiteOpenHelper {
                 case "curiosidade": return curiosidade;
                 case "fatos": return fatos;
                 case "endereco": return endereco;
+                case "livros": return livros;
                 case "aula": return aula;
                 case "commons": return commons;
                 case "wikidata": return wikidata;
@@ -131,6 +137,7 @@ final class Banco extends SQLiteOpenHelper {
                 case "curiosidade": curiosidade = valor; break;
                 case "fatos": fatos = valor; break;
                 case "endereco": endereco = valor; break;
+                case "livros": livros = valor; break;
                 case "aula": aula = valor; break;
                 case "commons": commons = valor; break;
                 case "wikidata": wikidata = valor; break;
@@ -194,6 +201,7 @@ final class Banco extends SQLiteOpenHelper {
         v.put("endereco", l.endereco);
         v.put("historico_ruasp", l.historicoRuaSP);
         v.put("foto_antiga", l.fotoAntiga);
+        v.put("livros", l.livros);
         v.put("aula", l.aula);
         v.put("modo_aula", l.modoAula);
         v.put("aula_em", l.aulaEm);
@@ -208,6 +216,11 @@ final class Banco extends SQLiteOpenHelper {
     void limparCampo(String campo) {
         String col = campo;
         getWritableDatabase().execSQL("UPDATE lugar SET " + col + "=NULL");
+    }
+
+    /** Limpa vários campos de um lugar (para ele ser baixado de novo). */
+    void limparCampos(String chave, String... campos) {
+        for (String c : campos) limparCampoDaChave(chave, c);
     }
 
     /** Limpa um campo só de um lugar (para ele ser baixado de novo). */
@@ -417,6 +430,7 @@ final class Banco extends SQLiteOpenHelper {
         l.endereco = c.getString(c.getColumnIndexOrThrow("endereco"));
         l.historicoRuaSP = c.getString(c.getColumnIndexOrThrow("historico_ruasp"));
         l.fotoAntiga = c.getString(c.getColumnIndexOrThrow("foto_antiga"));
+        l.livros = c.getString(c.getColumnIndexOrThrow("livros"));
         l.aula = c.getString(c.getColumnIndexOrThrow("aula"));
         l.modoAula = c.getInt(c.getColumnIndexOrThrow("modo_aula"));
         l.aulaEm = c.getLong(c.getColumnIndexOrThrow("aula_em"));

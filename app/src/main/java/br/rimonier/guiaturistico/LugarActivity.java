@@ -1025,6 +1025,35 @@ public class LugarActivity extends Activity {
             ll.addView(linha);
         }
 
+        // Livros e documentos que falam deste lugar
+        if (lugar.livros != null && !lugar.livros.isEmpty()) {
+            TextView rotL = texto("Livros e documentos", 12f, getColor(R.color.dourado));
+            rotL.setTypeface(null, Typeface.BOLD);
+            rotL.setAllCaps(true);
+            rotL.setPadding(0, (int) dp(18), 0, (int) dp(6));
+            ll.addView(rotL);
+            for (String linhaLivro : lugar.livros.split("\n")) {
+                if (linhaLivro.trim().isEmpty()) continue;
+                final String txt = linhaLivro.trim();
+                int idx = txt.indexOf("http");
+                String rotuloLivro = idx > 0 ? txt.substring(0, idx).replace("—", "·").trim() : txt;
+                String site = txt.startsWith("Internet Archive") ? "Archive.org" : "Open Library";
+                TextView item = texto("📚 " + site + ": " + rotuloLivro, 13f, getColor(R.color.textoSuave));
+                item.setPadding(0, (int) dp(5), 0, 0);
+                if (idx > 0) {
+                    final String link = txt.substring(idx).trim();
+                    item.setTextColor(getColor(R.color.dourado));
+                    item.setOnClickListener(v -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+                        } catch (Exception ignored) {
+                        }
+                    });
+                }
+                ll.addView(item);
+            }
+        }
+
         // Fontes
         if (lugar.fontes != null && !lugar.fontes.isEmpty()) {
             TextView rot = texto("Fontes", 12f, getColor(R.color.textoSuave));
@@ -1101,7 +1130,8 @@ public class LugarActivity extends Activity {
             new Thread(() -> {
                 try {
                     if (lugar != null) {
-                        Banco.de(this).limparCampoDaChave(lugar.chave, "fatos");
+                        Banco.de(this).limparCampos(lugar.chave,
+                                "fatos", "livros", "historico_ruasp", "curiosidade");
                         Varredura.completar(this, lugar);
                     }
                 } catch (Exception e) {
