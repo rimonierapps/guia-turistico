@@ -190,7 +190,8 @@ public final class Prefs {
     // ---- Fontes escolhidas (check list) ----
     /** Lista fixa com o nome de cada fonte. */
     public static final String[] FONTES = {
-            "Wikipédia", "Wikidata", "OpenStreetMap", "Wikimedia Commons", "IBGE", "IA (DeepSeek)"
+            "Wikipédia", "Wikidata", "OpenStreetMap", "Wikimedia Commons", "OpenTripMap",
+            "GeoNames", "Nominatim", "IBGE", "IA (DeepSeek)"
     };
 
     public boolean fonteLigada(String nome) {
@@ -204,6 +205,23 @@ public final class Prefs {
     public boolean semFonteNenhuma() {
         for (String f : FONTES) if (!"IA (DeepSeek)".equals(f) && fonteLigada(f)) return false;
         return true;
+    }
+
+    // ---- Chaves das fontes abertas (grátis, mas com cadastro) ----
+    public String chaveOpenTripMap() {
+        return sp.getString("chave_otm", "").trim();
+    }
+
+    public void setChaveOpenTripMap(String v) {
+        sp.edit().putString("chave_otm", v == null ? "" : v.trim()).apply();
+    }
+
+    public String usuarioGeoNames() {
+        return sp.getString("geonames_user", "").trim();
+    }
+
+    public void setUsuarioGeoNames(String v) {
+        sp.edit().putString("geonames_user", v == null ? "" : v.trim()).apply();
     }
 
     // ---- Chave liga/desliga do acompanhamento ----

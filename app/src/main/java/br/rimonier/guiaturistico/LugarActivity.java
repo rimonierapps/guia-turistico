@@ -848,6 +848,12 @@ public class LugarActivity extends Activity {
                     }));
         }
 
+        if (lugar.endereco != null && !lugar.endereco.isEmpty()) {
+            TextView end = texto(lugar.endereco, 12f, getColor(R.color.textoSuave));
+            end.setPadding(0, 0, 0, (int) dp(4));
+            ll.addView(end);
+        }
+
         // FATOS em cards, em ordem sorteada: cada visita começa por um card
         // diferente (nunca os mesmos fatos sempre no topo).
         List<Fontes.Fato> fatos = fatosSorteados(lugar);

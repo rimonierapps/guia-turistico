@@ -865,6 +865,39 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
+        // Chaves das fontes abertas (grátis, mas com cadastro)
+        new AlertDialog.Builder(this)
+                .setTitle("Chaves das fontes abertas")
+                .setMessage("OpenTripMap e GeoNames são grátis, mas pedem um cadastro para gerar a chave/usuário.")
+                .setPositiveButton("Configurar", (d, w) -> configurarChavesFontes())
+                .setNegativeButton("Depois", null)
+                .show();
+    }
+
+    /** Cadastro da chave do OpenTripMap e do usuário do GeoNames. */
+    private void configurarChavesFontes() {
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (12 * getResources().getDisplayMetrics().density);
+        ll.setPadding(pad, pad, pad, pad);
+        EditText otm = new EditText(this);
+        otm.setHint("Chave da OpenTripMap");
+        otm.setText(prefs.chaveOpenTripMap());
+        ll.addView(otm);
+        EditText geo = new EditText(this);
+        geo.setHint("Usuário do GeoNames");
+        geo.setText(prefs.usuarioGeoNames());
+        ll.addView(geo);
+        new AlertDialog.Builder(this)
+                .setTitle("Fontes abertas")
+                .setView(ll)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    prefs.setChaveOpenTripMap(otm.getText().toString());
+                    prefs.setUsuarioGeoNames(geo.getText().toString());
+                    Toast.makeText(this, "Chaves salvas.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     /** Ao desligar uma fonte, tira da tela o que veio dela. */

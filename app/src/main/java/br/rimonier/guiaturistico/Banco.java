@@ -15,7 +15,7 @@ import android.location.Location;
 final class Banco extends SQLiteOpenHelper {
 
     private static final String ARQ = "guia.db";
-    private static final int VERSAO = 1;
+    private static final int VERSAO = 2;
 
     private static Banco instancia;
 
@@ -35,7 +35,7 @@ final class Banco extends SQLiteOpenHelper {
                 + "kind TEXT, tipo TEXT, titulo TEXT, resumo TEXT, historia TEXT,"
                 + "lat REAL, lon REAL, metros REAL, forca REAL,"
                 + "wikidata TEXT, commons TEXT, foto TEXT, fotos TEXT,"
-                + "fontes TEXT, ibge TEXT, curiosidade TEXT, fatos TEXT, titulo_fonte TEXT,"
+                + "fontes TEXT, ibge TEXT, curiosidade TEXT, fatos TEXT, titulo_fonte TEXT, endereco TEXT,"
                 + "aula TEXT, modo_aula INTEGER, aula_em INTEGER,"
                 + "atualizado INTEGER, favorito INTEGER DEFAULT 0)");
         db.execSQL("CREATE INDEX idx_lugar_titulo ON lugar(titulo)");
@@ -49,11 +49,16 @@ final class Banco extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int a, int b) {
-        db.execSQL("DROP TABLE IF EXISTS lugar");
-        db.execSQL("DROP TABLE IF EXISTS meta");
-        db.execSQL("DROP TABLE IF EXISTS historico");
-        db.execSQL("DROP TABLE IF EXISTS regiao");
-        onCreate(db);
+        // Atualização sem perder o que já foi baixado: só acrescenta a coluna nova
+        try {
+            db.execSQL("ALTER TABLE lugar ADD COLUMN endereco TEXT");
+        } catch (Exception ignored) {
+        }
+        try {
+            db.execSQL("CREATE TABLE IF NOT EXISTS regiao (chave TEXT PRIMARY KEY, nome TEXT,"
+                    + " visitas INTEGER, primeira INTEGER, ultima INTEGER)");
+        } catch (Exception ignored) {
+        }
     }
 
     /** ------------------------------------------------------------------ */
@@ -79,6 +84,7 @@ final class Banco extends SQLiteOpenHelper {
         String curiosidade;
         String fatos;
         String tituloFonte;
+        String endereco;
         String aula;
         int modoAula;
         long aulaEm;
@@ -95,6 +101,7 @@ final class Banco extends SQLiteOpenHelper {
                 case "ibge": return ibge;
                 case "curiosidade": return curiosidade;
                 case "fatos": return fatos;
+                case "endereco": return endereco;
                 case "aula": return aula;
                 case "commons": return commons;
                 case "wikidata": return wikidata;
@@ -113,6 +120,7 @@ final class Banco extends SQLiteOpenHelper {
                 case "ibge": ibge = valor; break;
                 case "curiosidade": curiosidade = valor; break;
                 case "fatos": fatos = valor; break;
+                case "endereco": endereco = valor; break;
                 case "aula": aula = valor; break;
                 case "commons": commons = valor; break;
                 case "wikidata": wikidata = valor; break;
@@ -173,6 +181,7 @@ final class Banco extends SQLiteOpenHelper {
         v.put("curiosidade", l.curiosidade);
         v.put("fatos", l.fatos);
         v.put("titulo_fonte", l.tituloFonte);
+        v.put("endereco", l.endereco);
         v.put("aula", l.aula);
         v.put("modo_aula", l.modoAula);
         v.put("aula_em", l.aulaEm);
@@ -388,6 +397,7 @@ final class Banco extends SQLiteOpenHelper {
         l.curiosidade = c.getString(c.getColumnIndexOrThrow("curiosidade"));
         l.fatos = c.getString(c.getColumnIndexOrThrow("fatos"));
         l.tituloFonte = c.getString(c.getColumnIndexOrThrow("titulo_fonte"));
+        l.endereco = c.getString(c.getColumnIndexOrThrow("endereco"));
         l.aula = c.getString(c.getColumnIndexOrThrow("aula"));
         l.modoAula = c.getInt(c.getColumnIndexOrThrow("modo_aula"));
         l.aulaEm = c.getLong(c.getColumnIndexOrThrow("aula_em"));

@@ -80,6 +80,10 @@ final class Varredura {
             if (p.fonteLigada("OpenStreetMap")) {
                 descobertos.addAll(Fontes.buscarOverpass(lat, lon, p.facilidades(), raio));
             }
+            // Fontes turísticas e de gazetteer (grátis, com cadastro)
+            if (p.fonteLigada("OpenTripMap")) {
+                descobertos.addAll(Fontes.buscarOpenTripMap(lat, lon, raio, p.chaveOpenTripMap()));
+            }
             if (primeiraVez) {
                 // Chegou agora: panorama do bairro e da cidade primeiro
                 if (p.fonteLigada("Wikipédia") || p.fonteLigada("Wikidata")) {
@@ -145,6 +149,9 @@ final class Varredura {
 
             garantirFatoHistorico(ctx, bd, lat, lon, raio);
 
+            // Nomes do lugar: endereço oficial e nomes antigos
+            gravarGazetteer(ctx, bd, lat, lon, p);
+
             ultimaLat = lat;
             ultimaLon = lon;
             p.setUltimaVarredura(System.currentTimeMillis());
@@ -171,6 +178,39 @@ final class Varredura {
             Coletor.coletar(ctx, l);
         } catch (Exception e) {
             Log.d("completar: " + e);
+        }
+    }
+
+    /** Endereço oficial e nomes antigos do ponto onde a pessoa está. */
+    static void gravarGazetteer(Context ctx, Banco bd, double lat, double lon, Prefs p) {
+        try {
+            Fontes.Disp cidade = null, bairro = null;
+            java.util.Map<String, Fontes.Disp> ex = Fontes.buscarLugarConteiner(lat, lon);
+            if (ex.get("cidade") != null) cidade = ex.get("cidade");
+            if (ex.get("bairro") != null) bairro = ex.get("bairro");
+            Fontes.Disp alvo = bairro != null ? bairro : cidade;
+            if (alvo == null) return;
+            Banco.Lugar l = bd.porChave(alvo.chave);
+            if (l == null) return;
+            StringBuilder sb = new StringBuilder();
+            if (p.fonteLigada("Nominatim") && (l.endereco == null || l.endereco.isEmpty())) {
+                String end = Fontes.buscarEnderecoNominatim(lat, lon);
+                if (end != null) {
+                    bd.atualizarCampo(l.chave, "endereco", end);
+                }
+                sb.append(end == null ? "" : end);
+            }
+            if (p.fonteLigada("GeoNames") && (l.curiosidade == null || l.curiosidade.isEmpty())) {
+                java.util.Map<String, String> g = Fontes.buscarGeoNames(lat, lon, p.usuarioGeoNames());
+                StringBuilder txt = new StringBuilder();
+                for (java.util.Map.Entry<String, String> e : g.entrySet()) {
+                    if (txt.length() > 0) txt.append(" · ");
+                    txt.append(e.getKey()).append(": ").append(e.getValue());
+                }
+                if (txt.length() > 0) bd.atualizarCampo(l.chave, "curiosidade", txt.toString());
+            }
+        } catch (Exception e) {
+            Log.d("gazetteer: " + e);
         }
     }
 

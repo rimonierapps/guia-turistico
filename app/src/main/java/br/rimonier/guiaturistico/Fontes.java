@@ -989,6 +989,119 @@ public final class Fontes {
         return n;
     }
 
+
+    /** ------------------------------------------------------------------ */
+    /** Fontes novas: OpenTripMap, GeoNames, Nominatim -------------------- */
+    /** ------------------------------------------------------------------ */
+
+    /**
+     * OpenTripMap (dados do OpenStreetMap enriquecidos): acha pontos turísticos
+     * ao redor, já com verbete em vários idiomas. É a fonte "turística" principal.
+     */
+    static List<Disp> buscarOpenTripMap(double lat, double lon, int raio, String chave) {
+        List<Disp> out = new ArrayList<>();
+        if (chave == null || chave.trim().isEmpty()) return out;
+        try {
+            int metros = Math.min(raio, 20000);
+            int km = Math.max(1, Math.round(metros / 1000f));
+            String url = "https://api.opentripmap.com/0.1/pt/places/radius?radius=" + metros
+                    + "&lon=" + lon + "&lat=" + lat + "&kinds=historic,museums,architecture,religion"
+                    + "&rate=2&format=json&limit=50&apikey=" + URLEncoder.encode(chave.trim(), "UTF-8");
+            JSONObject o = httpJson(url);
+            org.json.JSONArray arr = o.optJSONArray("features");
+            if (arr == null) {
+                org.json.JSONArray lista = o.optJSONArray("places");
+                if (lista != null) lerOpenTrip(lista, out, lat, lon, metros);
+                else if (o.has("name")) lerOpenTrip(o, out, lat, lon, metros);
+                return out;
+            }
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject f = arr.getJSONObject(i);
+                JSONObject props = f.optJSONObject("properties");
+                JSONObject geo = f.optJSONObject("geometry");
+                if (props == null || geo == null) continue;
+                String nome = props.optString("name", "").trim();
+                if (nome.isEmpty()) continue;
+                org.json.JSONArray c = geo.optJSONArray("coordinates");
+                double lonE = c.getDouble(0), latE = c.getDouble(1);
+                out.add(disp("atracao", "otm:" + props.optString("xid", nome), nome, latE, lonE,
+                        distancia(lat, lon, latE, lonE), 3.0));
+            }
+        } catch (Exception e) {
+            Log.d("opentripmap: " + e);
+        }
+        return out;
+    }
+
+    private static void lerOpenTrip(org.json.JSONArray lista, List<Disp> out, double lat, double lon, int metros) {
+        for (int i = 0; i < lista.length(); i++) {
+            JSONObject p = lista.optJSONObject(i);
+            if (p == null) continue;
+            String nome = p.optString("name", "").trim();
+            if (nome.isEmpty()) continue;
+            double latP = p.optDouble("point", 0);
+            double lonP = p.optDouble("point.lon", 0);
+            JSONObject geo = p.optJSONObject("point");
+            if (geo != null) {
+                latP = geo.optDouble("lat", latP);
+                lonP = geo.optDouble("lon", lonP);
+            }
+            out.add(disp("atracao", "otm:" + p.optString("xid", nome), nome, latP, lonP,
+                    distancia(lat, lon, latP, lonP), 3.0));
+        }
+    }
+
+    private static void lerOpenTrip(JSONObject p, List<Disp> out, double lat, double lon, int metros) {
+        String nome = p.optString("name", "").trim();
+        if (nome.isEmpty()) return;
+        JSONObject geo = p.optJSONObject("point");
+        double latP = geo != null ? geo.optDouble("lat", lat) : lat;
+        double lonP = geo != null ? geo.optDouble("lon", lon) : lon;
+        out.add(disp("atracao", "otm:" + p.optString("xid", nome), nome, latP, lonP,
+                distancia(lat, lon, latP, lonP), 3.0));
+    }
+
+    /**
+     * GeoNames (grátis com usuário registrado): nomes antigos e alternativos dos
+     * lugares, população, elevação. Serve para descobrir a antiga denominação.
+     */
+    static Map<String, String> buscarGeoNames(double lat, double lon, String usuario) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (usuario == null || usuario.trim().isEmpty()) return out;
+        try {
+            String url = "https://secure.geonames.org/findNearbyPlaceNameJSON?lat=" + lat + "&lng=" + lon
+                    + "&radius=10&maxRows=5&username=" + URLEncoder.encode(usuario.trim(), "UTF-8");
+            JSONObject o = httpJson(url);
+            org.json.JSONArray arr = o.optJSONArray("geonames");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject g = arr.getJSONObject(i);
+                String nome = g.optString("name", "");
+                String alternativos = g.optString("alternateNames", "");
+                if (!alternativos.isEmpty()) out.put("Nomes antigos/alternativos", nome + ": " + alternativos);
+                if (g.has("population")) out.put("População (GeoNames)", g.optString("population"));
+                if (g.has("elevation")) out.put("Altitude (GeoNames)", g.optString("elevation") + " m");
+            }
+        } catch (Exception e) {
+            Log.d("geonames: " + e);
+        }
+        return out;
+    }
+
+    /** Nominatim: identifica o endereço oficial (rua, número, bairro, cidade). */
+    static String buscarEnderecoNominatim(double lat, double lon) {
+        try {
+            String url = "https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&lat="
+                    + lat + "&lon=" + lon;
+            JSONObject o = httpJson(url);
+            String disp = o.optString("display_name", "");
+            return disp.isEmpty() ? null : disp;
+        } catch (Exception e) {
+            Log.d("nominatim: " + e);
+            return null;
+        }
+    }
+
     /** ------------------------------------------------------------------ */
     /** Vias: achar o artigo certo de uma rua pelo tipo do nome ------------ */
 
