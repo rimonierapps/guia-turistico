@@ -77,7 +77,9 @@ final class Varredura {
 
             // O que trazer, conforme o foco
             List<Fontes.Disp> descobertos = new ArrayList<>();
-            if (p.fonteLigada("OpenStreetMap")) descobertos.addAll(Fontes.buscarOverpass(lat, lon));
+            if (p.fonteLigada("OpenStreetMap")) {
+                descobertos.addAll(Fontes.buscarOverpass(lat, lon, p.facilidades(), raio));
+            }
             if (primeiraVez) {
                 // Chegou agora: panorama do bairro e da cidade primeiro
                 if (p.fonteLigada("Wikipédia") || p.fonteLigada("Wikidata")) {
@@ -114,7 +116,8 @@ final class Varredura {
             }
             candidatos.sort((a, b) -> Double.compare(b.forca - b.metros / 500.0, a.forca - a.metros / 500.0));
 
-            int limite = primeiraVez ? Fontes.MAX_TEXTO_COMPLETO : Fontes.MAX_TEXTO_COMPLETO / 2;
+            int limite = primeiraVez ? Fontes.MAX_TEXTO_COMPLETO : Fontes.MAX_TEXTO_COMPLETO;
+            if (p.facilidades()) limite = Fontes.MAX_TEXTO_COMPLETO;
             int feitos = 0;
             for (Banco.Lugar l : candidatos) {
                 if (feitos >= limite) break;
@@ -139,6 +142,8 @@ final class Varredura {
 
             // O que está logo à frente (até a tolerância), só com o resumo curto
             if (primeiraVez) preencherPerto(ctx, bd, lat, lon);
+
+            garantirFatoHistorico(ctx, bd, lat, lon, raio);
 
             ultimaLat = lat;
             ultimaLon = lon;
@@ -166,6 +171,30 @@ final class Varredura {
             Coletor.coletar(ctx, l);
         } catch (Exception e) {
             Log.d("completar: " + e);
+        }
+    }
+
+    /**
+     * Garantia de conteúdo: se nada no raio tem fato histórico ainda, busca os
+     * pontos da Wikipédia do raio e completa o primeiro que tiver história.
+     */
+    static void garantirFatoHistorico(Context ctx, Banco bd, double lat, double lon, int raio) {
+        try {
+            for (Banco.Lugar l : bd.proximos(lat, lon, raio, 40)) {
+                if (l.fatos != null && !l.fatos.isEmpty()) return;
+            }
+            List<Fontes.Disp> wiki = Fontes.buscarWikipedia(lat, lon, raio);
+            int feitos = 0;
+            for (Fontes.Disp d : wiki) {
+                if (feitos >= 3) break;
+                Banco.Lugar l = bd.porChave(d.chave);
+                if (l == null) continue;
+                Coletor.coletar(ctx, l);
+                Banco.Lugar depois = bd.porChave(l.chave);
+                if (depois != null && depois.fatos != null && !depois.fatos.isEmpty()) feitos++;
+            }
+        } catch (Exception e) {
+            Log.d("garantir fato: " + e);
         }
     }
 

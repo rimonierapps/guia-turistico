@@ -10,8 +10,8 @@ android {
         applicationId 'br.rimonier.guiaturistico'
         minSdk 26
         targetSdk 34
-        versionCode 8
-        versionName '8'
+        versionCode 9
+        versionName '9'
         resourceConfigurations += ['pt', 'pt-rBR']
     }
 

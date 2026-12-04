@@ -175,6 +175,18 @@ public final class Prefs {
         ed.apply();
     }
 
+    /**
+     * Botão "Facilidades": restaurante, posto de combustível, farmácia e mercado.
+     * Desligado por padrão — o foco é o guia histórico.
+     */
+    public boolean facilidades() {
+        return sp.getBoolean("facilidades", false);
+    }
+
+    public void setFacilidades(boolean ligado) {
+        sp.edit().putBoolean("facilidades", ligado).apply();
+    }
+
     // ---- Fontes escolhidas (check list) ----
     /** Lista fixa com o nome de cada fonte. */
     public static final String[] FONTES = {
@@ -207,7 +219,7 @@ public final class Prefs {
     // ---- Raio e tolerância ----
     /** Opções de raio, de 100 m a 50 km. */
     public static final int[] RAIOS = {
-            100, 200, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000, 50000
+            100, 200, 500, 1000, 2000, 3000, 5000, 10000, 20000, 30000, 50000, 100000
     };
 
     /** Raio principal (m). Dentro dele, o app avisa o lugar. Padrão: 1 km. */
@@ -216,7 +228,7 @@ public final class Prefs {
     }
 
     public void setRaio(int r) {
-        sp.edit().putInt("raio", Math.max(100, Math.min(50000, r))).apply();
+        sp.edit().putInt("raio", Math.max(100, Math.min(100000, r))).apply();
     }
 
     /** Texto do raio: metro até 1 km, depois em quilômetros. */

@@ -34,6 +34,10 @@ public final class Fontes {
 
     private static final String UA = "GuiaTuristico/1.0 (app Android; contato: rimonier)";
 
+    /** Tipos que só aparecem quando o botão "Facilidades" está ligado. */
+    private static final java.util.regex.Pattern FACILIDADE =
+            java.util.regex.Pattern.compile("^(restaurant|fast_food|fuel|pharmacy|marketplace)$");
+
     /** Baixamos no máximo esta quantidade de textos completos por varredura. */
     public static final int MAX_TEXTO_COMPLETO = 12;
     /** Quantos artigos da Wikipédia guardamos como "pontos" por varredura. */
@@ -97,34 +101,49 @@ public final class Fontes {
         return out;
     }
 
-    /** Consulta o Overpass montando uma única agregação com vários servidores. */
+    /** Consulta o Overpass só com os pontos históricos (facilidades desligadas). */
     static List<Disp> buscarOverpass(double lat, double lon) {
+        return buscarOverpass(lat, lon, false, 500);
+    }
+
+    /**
+     * Consulta o Overpass. Com {@code facilidades = true} traz também restaurante,
+     * posto de combustível, farmácia e mercado — que ficam escondidos até o
+     * usuário pedir (botão "Facilidades").
+     */
+    static List<Disp> buscarOverpass(double lat, double lon, boolean facilidades, int raio) {
         Set<String> chaves = new HashSet<>();
         List<Disp> out = new ArrayList<>();
         try {
             String q = "[out:json][timeout:60];"
                     + "(way(around:500," + lat + "," + lon + ")[\"highway\"][\"name\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"place\"];"
-                    + "relation(around:500," + lat + "," + lon + ")[\"place\"];"
-                    + "node(around:500," + lat + "," + lon + ")[\"place\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"tourism\"];"
-                    + "node(around:500," + lat + "," + lon + ")[\"tourism\"];"
-                    + "relation(around:500," + lat + "," + lon + ")[\"tourism\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"historic\"];"
-                    + "node(around:500," + lat + "," + lon + ")[\"historic\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"leisure\"=\"park\"][\"name\"];"
-                    + "relation(around:500," + lat + "," + lon + ")[\"leisure\"=\"park\"][\"name\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"heritage\"];"
-                    + "relation(around:500," + lat + "," + lon + ")[\"heritage\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"amenity\"=\"theatre\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"amenity\"~\"^(museum|university|college|school)\"][\"name\"];"
-                    + "node(around:500," + lat + "," + lon + ")[\"amenity\"~\"^(museum|university|college)\"][\"name\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"railway\"];"
-                    + "node(around:500," + lat + "," + lon + ")[\"railway\"~\"^(station|halt)\"][\"name\"];"
-                    + "node(around:500," + lat + "," + lon + ")[\"military\"][\"name\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"military\"][\"name\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"building\"=\"yes\"][\"name\"][\"wikidata\"];"
-                    + "way(around:500," + lat + "," + lon + ")[\"amenity\"=\"place_of_worship\"][\"heritage\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"place\"];"
+                    + "relation(around:" + raio + "," + lat + "," + lon + ")[\"place\"];"
+                    + "node(around:" + raio + "," + lat + "," + lon + ")[\"place\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"tourism\"];"
+                    + "node(around:" + raio + "," + lat + "," + lon + ")[\"tourism\"];"
+                    + "relation(around:" + raio + "," + lat + "," + lon + ")[\"tourism\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"historic\"];"
+                    + "node(around:" + raio + "," + lat + "," + lon + ")[\"historic\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"leisure\"=\"park\"][\"name\"];"
+                    + "relation(around:" + raio + "," + lat + "," + lon + ")[\"leisure\"=\"park\"][\"name\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"heritage\"];"
+                    + "relation(around:" + raio + "," + lat + "," + lon + ")[\"heritage\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"=\"theatre\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"~\"^(museum|university|college|school)\"][\"name\"];"
+                    + "node(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"~\"^(museum|university|college)\"][\"name\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"railway\"];"
+                    + "node(around:" + raio + "," + lat + "," + lon + ")[\"railway\"~\"^(station|halt)\"][\"name\"];"
+                    + "node(around:" + raio + "," + lat + "," + lon + ")[\"military\"][\"name\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"military\"][\"name\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"building\"=\"yes\"][\"name\"][\"wikidata\"];"
+                    + "way(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"=\"place_of_worship\"][\"heritage\"];"
+                    + (facilidades
+                        ? "node(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"~\"^(restaurant|fast_food|fuel|pharmacy|marketplace)\"][\"name\"];"
+                          + "way(around:" + raio + "," + lat + "," + lon + ")[\"amenity\"~\"^(restaurant|fast_food|fuel|pharmacy|marketplace)\"][\"name\"];"
+                          + "node(around:" + raio + "," + lat + "," + lon + ")[\"shop\"~\"^(supermarket|convenience)\"][\"name\"];"
+                          + "way(around:" + raio + "," + lat + "," + lon + ")[\"shop\"~\"^(supermarket|convenience)\"][\"name\"];"
+                        : "")
                     + ");out tags center;";
             JSONObject o = overpass(q);
             org.json.JSONArray els = o.getJSONArray("elements");
@@ -197,6 +216,14 @@ public final class Fontes {
                 } else if (t.has("heritage")) {
                     kind = "patrimonio";
                     chavePrefixo = "osm";
+                } else if (t.has("amenity") && FACILIDADE.matcher(t.optString("amenity", "")).find()) {
+                    if (!facilidades) continue;
+                    kind = "facilidade";
+                    chavePrefixo = "fac";
+                } else if (t.has("shop") && t.optString("shop", "").matches("supermarket|convenience")) {
+                    if (!facilidades) continue;
+                    kind = "facilidade";
+                    chavePrefixo = "fac";
                 } else if ("theatre".equals(t.optString("amenity", ""))) {
                     kind = "teatro";
                     chavePrefixo = "osm";
@@ -318,6 +345,7 @@ public final class Fontes {
             case "estacao": f = 2.6; break;
             case "quartel": f = 2.7; break;
             case "faculdade": f = 2.5; break;
+            case "facilidade": f = 0.3; break;
             default: f = 1.0;
         }
         if (kind.equals("bairro")) {

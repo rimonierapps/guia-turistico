@@ -392,7 +392,7 @@ public class MainActivity extends Activity {
 
         // Por perto
         TextView tPerto = new TextView(this);
-        tPerto.setText("Por perto (raio de 500 m)");
+        tPerto.setText("Por perto (raio de " + Prefs.textoRaio(prefs.raio()) + ")");
         tPerto.setTextSize(18f);
         tPerto.setTextColor(getColor(R.color.textoClaro));
         tPerto.setPadding(0, pad, 0, 0);
@@ -401,7 +401,12 @@ public class MainActivity extends Activity {
         if (loc == null) {
             raiz.addView(cartao("Aguardando o GPS", "Assim que o celular pegar a posição, os lugares com história aparecem aqui.", null));
         } else {
-            List<Banco.Lugar> perto = bd.proximos(loc.getLatitude(), loc.getLongitude(), 500, 20);
+            List<Banco.Lugar> perto = new java.util.ArrayList<>();
+            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 60)) {
+                if ("facilidade".equals(l.kind) && !prefs.facilidades()) continue;
+                perto.add(l);
+                if (perto.size() >= 20) break;
+            }
             if (perto.isEmpty()) {
                 raiz.addView(cartao("Nada catalogado por aqui ainda",
                         "Fique um minuto no mesmo lugar e toque em Atualizar nos Ajustes. A coleta é diferente em cada bairro.", null));
@@ -524,6 +529,7 @@ public class MainActivity extends Activity {
         atalhos.setPadding(0, 0, 0, pad);
 
         atalhos.addView(botaoLigaDesliga());
+        atalhos.addView(botaoFacilidades());
         atalhos.addView(icone("📍", "Por perto", () -> {
             telaMapa = false;
             montar();
@@ -590,7 +596,8 @@ public class MainActivity extends Activity {
 
         Banco bd = Banco.de(this);
         if (loc != null) {
-            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 60)) {
+            for (Banco.Lugar l : bd.proximos(loc.getLatitude(), loc.getLongitude(), prefs.raio(), 120)) {
+                if ("facilidade".equals(l.kind) && !prefs.facilidades()) continue;
                 Marker m = new Marker(mapa);
                 m.setPosition(new GeoPoint(l.lat, l.lon));
                 m.setTitle(l.titulo);
@@ -688,6 +695,46 @@ public class MainActivity extends Activity {
             // A tela do lugar cria o ponto naquela coordenada e pesquisa em segundo plano
             startActivity(LugarActivity.intentParaCoordenada(this, p.getLatitude(), p.getLongitude()));
         }
+    }
+
+    /**
+     * Botão "Facilidades": restaurante, posto de combustível, farmácia e mercado.
+     * Desligado por padrão (o foco é o guia histórico). Quando ligado, esses
+     * lugares aparecem no mapa e podem ser abertos com um toque — mas não
+     * entram nos avisos nem nos cards de fatos.
+     */
+    private View botaoFacilidades() {
+        final boolean ligado = prefs.facilidades();
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(android.view.Gravity.CENTER);
+        int pad = (int) (8 * getResources().getDisplayMetrics().density);
+        item.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable fundo = new android.graphics.drawable.GradientDrawable();
+        fundo.setCornerRadius(14 * getResources().getDisplayMetrics().density);
+        fundo.setColor(ligado ? getColor(R.color.dourado) : getColor(R.color.fundoCartao));
+        item.setBackground(fundo);
+        TextView e = new TextView(this);
+        e.setText("\uD83D\uDED2");
+        e.setTextSize(20f);
+        e.setGravity(android.view.Gravity.CENTER);
+        item.addView(e);
+        TextView n = new TextView(this);
+        n.setText(ligado ? "Facilidades ON" : "Facilidades");
+        n.setTextSize(11f);
+        n.setTextColor(ligado ? getColor(R.color.fundoEscuro) : getColor(R.color.textoSuave));
+        n.setTypeface(null, android.graphics.Typeface.BOLD);
+        n.setGravity(android.view.Gravity.CENTER);
+        item.addView(n);
+        item.setClickable(true);
+        item.setOnClickListener(v -> {
+            prefs.setFacilidades(!prefs.facilidades());
+            Toast.makeText(this, prefs.facilidades()
+                    ? "Facilidades ligadas: restaurantes, postos, farmácias e mercados no mapa."
+                    : "Facilidades desligadas: só o histórico.", Toast.LENGTH_SHORT).show();
+            montar();
+        });
+        return item;
     }
 
     /**
@@ -1105,7 +1152,7 @@ public class MainActivity extends Activity {
         Button tolB = new Button(this);
         tolB.setText("Tolerância para bairros: " + Prefs.textoRaio(prefs.tolerancia()));
         tolB.setOnClickListener(v -> escolherNumero("Tolerância para bairro e cidade", prefs.tolerancia(),
-                new int[]{1000, 3000, 5000, 10000, 20000, 30000, 50000}, r -> {
+                new int[]{1000, 3000, 5000, 10000, 20000, 30000, 50000, 100000}, r -> {
                     prefs.setTolerancia(r);
                     abrirAjustes();
                 }));

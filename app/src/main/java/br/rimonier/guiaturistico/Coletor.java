@@ -48,6 +48,7 @@ final class Coletor {
             case "estacao": return "Estação de trem / metrô";
             case "quartel": return "Quartel";
             case "faculdade": return "Universidade / faculdade";
+            case "facilidade": return "Facilidade";
             case "cidade": return "Cidade";
             case "wiki": return "Ponto de interesse";
             default: return "Ponto de interesse";
@@ -55,6 +56,9 @@ final class Coletor {
     }
 
     static boolean temSubstancia(Banco.Lugar l) {
+        // Facilidade (restaurante, posto, farmácia, mercado) não vira "aula":
+        // só aparece no mapa e na tela quando o usuário toca nela.
+        if (l.kind != null && l.kind.equals("facilidade")) return false;
         return (l.resumo != null && l.resumo.length() > 60)
                 || (l.fatos != null && !l.fatos.isEmpty())
                 || (l.historia != null && l.historia.length() > 200);

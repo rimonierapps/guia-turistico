@@ -814,7 +814,7 @@ public class LugarActivity extends Activity {
         }
 
         // Mapa (só quando há posição)
-        if (lugar.lat != 0 || lugar.lon != 0) {
+        if ((lugar.lat != 0 || lugar.lon != 0) && !"facilidade".equals(lugar.kind)) {
             mapa = new MapView(this);
             mapa.setTileSource(TileSourceFactory.MAPNIK);
             mapa.setMultiTouchControls(false);
